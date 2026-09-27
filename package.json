@@ -1,0 +1,16 @@
+{
+  "name": "rpa-agent",
+  "private": true,
+  "version": "0.1.0",
+  "description": "LLM-driven RPA agent: give it a URL, an output schema and optional instructions/credentials, and it browses with Playwright MCP to return structured JSON.",
+  "workspaces": ["server", "web"],
+  "scripts": {
+    "dev": "concurrently -n server,web -c blue,green \"npm run dev -w server\" \"npm run dev -w web\"",
+    "build": "npm run build -w web && npm run typecheck -w server",
+    "start": "npm run start -w server",
+    "typecheck": "npm run typecheck -w server && npm run typecheck -w web"
+  },
+  "devDependencies": {
+    "concurrently": "^9.2.1"
+  }
+}

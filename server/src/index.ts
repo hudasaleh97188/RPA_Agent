@@ -1,0 +1,49 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import express from 'express';
+import { runAgent, type AgentEvent, type RunInput } from './agent.js';
+
+const app = express();
+app.use(express.json({ limit: '1mb' }));
+
+app.get('/api/health', (_req, res) => {
+  res.json({ ok: true, hasApiKey: Boolean(process.env.OPENROUTER_API_KEY), model: process.env.OPENROUTER_MODEL || 'openrouter/free' });
+});
+
+/** Runs the agent and streams progress as newline-delimited JSON events. */
+app.post('/api/run', async (req, res) => {
+  const input = req.body as RunInput;
+  if (!input?.url || input.outputSchema === undefined) {
+    res.status(400).json({ error: '`url` and `outputSchema` are required' });
+    return;
+  }
+
+  res.setHeader('Content-Type', 'application/x-ndjson; charset=utf-8');
+  res.setHeader('Cache-Control', 'no-cache');
+  res.flushHeaders();
+
+  const controller = new AbortController();
+  res.on('close', () => controller.abort());
+  const emit = (e: AgentEvent) => {
+    if (!res.writableEnded) res.write(`${JSON.stringify(e)}\n`);
+  };
+
+  try {
+    await runAgent(input, emit, controller.signal);
+  } catch (err) {
+    emit({ type: 'error', message: (err as Error).message });
+  } finally {
+    res.end();
+  }
+});
+
+// Serve the built UI in production (`npm run build` then `npm start`).
+const webDist = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../web/dist');
+if (fs.existsSync(webDist)) {
+  app.use(express.static(webDist));
+  app.get(/^\/(?!api).*/, (_req, res) => res.sendFile(path.join(webDist, 'index.html')));
+}
+
+const port = Number(process.env.PORT) || 8787;
+app.listen(port, () => console.log(`RPA Agent server listening on http://localhost:${port}`));
