@@ -1,0 +1,316 @@
+# Arabic/English hazard taxonomy (the data behind the `risk-taxonomy` skill).
+#
+# Used three ways:
+#   1. FR-06 fast filter: an item must match at least one keyword (hazards or triggers)
+#      before any LLM call.
+#   2. Canonical vocabulary: Claude must answer with these canonical names so events
+#      group reliably (FR-09).
+#   3. Rule-based classifier fallback when no LLM is configured.
+#
+# Keywords are matched case-insensitively. English keywords match on word boundaries;
+# Arabic keywords match as substrings (Arabic attaches prefixes such as ال / و / ب).
+# Order matters: more specific hazards come first.
+
+hazards:
+  # ── Animal diseases (notifiable) ──
+  - name: HPAI H5N1
+    ar: إنفلونزا الطيور شديدة الإمراض H5N1
+    domain: Animal
+    category: disease
+    en: ["h5n1", "hpai h5n1", "highly pathogenic avian influenza h5n1"]
+    ar_kw: ["h5n1"]
+  - name: HPAI H5N8
+    ar: إنفلونزا الطيور H5N8
+    domain: Animal
+    category: disease
+    en: ["h5n8"]
+    ar_kw: ["h5n8"]
+  - name: Avian influenza
+    ar: إنفلونزا الطيور
+    domain: Animal
+    category: disease
+    en: ["avian influenza", "bird flu", "avian flu", "hpai", "lpai", "h5n2", "h5n5", "h7n9"]
+    ar_kw: ["إنفلونزا الطيور", "انفلونزا الطيور", "أنفلونزا الطيور", "إنفلونزا الطيور"]
+  - name: Foot-and-mouth disease
+    ar: الحمى القلاعية
+    domain: Animal
+    category: disease
+    en: ["foot-and-mouth", "foot and mouth disease", "fmd"]
+    ar_kw: ["الحمى القلاعية", "الحمّى القلاعية"]
+  - name: African swine fever
+    ar: حمى الخنازير الأفريقية
+    domain: Animal
+    category: disease
+    en: ["african swine fever", "asf"]
+    ar_kw: ["حمى الخنازير الأفريقية", "حمى الخنازير الافريقية"]
+  - name: Lumpy skin disease
+    ar: مرض الجلد العقدي
+    domain: Animal
+    category: disease
+    en: ["lumpy skin disease", "lsd outbreak", "lumpy skin"]
+    ar_kw: ["الجلد العقدي", "التهاب الجلد العقدي"]
+  - name: Peste des petits ruminants
+    ar: طاعون المجترات الصغيرة
+    domain: Animal
+    category: disease
+    en: ["peste des petits ruminants", "ppr outbreak", "goat plague"]
+    ar_kw: ["طاعون المجترات الصغيرة"]
+  - name: Sheep and goat pox
+    ar: جدري الأغنام والماعز
+    domain: Animal
+    category: disease
+    en: ["sheep pox", "goat pox", "sheep and goat pox"]
+    ar_kw: ["جدري الأغنام", "جدري الماعز"]
+  - name: Bluetongue
+    ar: اللسان الأزرق
+    domain: Animal
+    category: disease
+    en: ["bluetongue"]
+    ar_kw: ["اللسان الأزرق"]
+  - name: Rift Valley fever
+    ar: حمى الوادي المتصدع
+    domain: Animal
+    category: disease
+    en: ["rift valley fever"]
+    ar_kw: ["حمى الوادي المتصدع"]
+  - name: MERS-CoV
+    ar: متلازمة الشرق الأوسط التنفسية
+    domain: Animal
+    category: disease
+    en: ["mers-cov", "mers coronavirus", "middle east respiratory syndrome"]
+    ar_kw: ["كورونا ميرس", "متلازمة الشرق الأوسط التنفسية"]
+  - name: Newcastle disease
+    ar: مرض نيوكاسل
+    domain: Animal
+    category: disease
+    en: ["newcastle disease"]
+    ar_kw: ["نيوكاسل"]
+  - name: Bovine spongiform encephalopathy
+    ar: جنون البقر
+    domain: Animal
+    category: disease
+    en: ["bovine spongiform encephalopathy", "mad cow", "bse case"]
+    ar_kw: ["جنون البقر"]
+  - name: Anthrax
+    ar: الجمرة الخبيثة
+    domain: Animal
+    category: disease
+    en: ["anthrax"]
+    ar_kw: ["الجمرة الخبيثة"]
+  - name: Brucellosis
+    ar: داء البروسيلات
+    domain: Animal
+    category: disease
+    en: ["brucellosis", "brucella"]
+    ar_kw: ["البروسيلا", "الحمى المالطية"]
+  - name: Rabies
+    ar: داء الكلب
+    domain: Animal
+    category: disease
+    en: ["rabies"]
+    ar_kw: ["داء الكلب", "السعار"]
+  - name: Glanders
+    ar: الرعام
+    domain: Animal
+    category: disease
+    en: ["glanders"]
+    ar_kw: ["الرعام"]
+  - name: Equine infectious anaemia
+    ar: فقر الدم المعدي للخيول
+    domain: Animal
+    category: disease
+    en: ["equine infectious anemia", "equine infectious anaemia"]
+    ar_kw: ["فقر الدم المعدي"]
+
+  # ── Plant pests ──
+  - name: Red palm weevil
+    ar: سوسة النخيل الحمراء
+    domain: Plant
+    category: pest
+    en: ["red palm weevil", "rhynchophorus ferrugineus"]
+    ar_kw: ["سوسة النخيل"]
+  - name: Fruit fly
+    ar: ذبابة الفاكهة
+    domain: Plant
+    category: pest
+    en: ["fruit fly", "bactrocera", "ceratitis capitata", "medfly"]
+    ar_kw: ["ذبابة الفاكهة", "ذبابة الفاكهه"]
+  - name: Desert locust
+    ar: الجراد الصحراوي
+    domain: Plant
+    category: pest
+    en: ["desert locust", "locust swarm", "locusts"]
+    ar_kw: ["الجراد"]
+  - name: Fall armyworm
+    ar: دودة الحشد الخريفية
+    domain: Plant
+    category: pest
+    en: ["fall armyworm", "spodoptera frugiperda"]
+    ar_kw: ["دودة الحشد"]
+  - name: Xylella fastidiosa
+    ar: بكتيريا زايليلا
+    domain: Plant
+    category: pest
+    en: ["xylella"]
+    ar_kw: ["زايليلا"]
+  - name: Tomato brown rugose fruit virus
+    ar: فيروس تجعد ثمار الطماطم البني
+    domain: Plant
+    category: pest
+    en: ["tobrfv", "tomato brown rugose"]
+    ar_kw: ["تجعد ثمار الطماطم"]
+  - name: Fusarium wilt TR4
+    ar: ذبول الموز الفيوزاريومي
+    domain: Plant
+    category: pest
+    en: ["tropical race 4", "fusarium wilt", "panama disease"]
+    ar_kw: ["ذبول الفيوزاريوم"]
+  - name: Plant pest (other)
+    ar: آفة زراعية
+    domain: Plant
+    category: pest
+    en: ["plant pest", "pest outbreak", "phytosanitary", "first report of", "quarantine pest"]
+    ar_kw: ["آفة زراعية", "الآفات الزراعية", "الحجر الزراعي"]
+
+  # ── Food: biological ──
+  - name: Salmonella
+    ar: السالمونيلا
+    domain: Food
+    category: pathogen
+    en: ["salmonella", "salmonellosis"]
+    ar_kw: ["السالمونيلا", "سالمونيلا"]
+  - name: Listeria monocytogenes
+    ar: الليستيريا
+    domain: Food
+    category: pathogen
+    en: ["listeria", "listeriosis"]
+    ar_kw: ["الليستيريا", "ليستيريا"]
+  - name: E. coli (STEC)
+    ar: الإشريكية القولونية
+    domain: Food
+    category: pathogen
+    en: ["e. coli", "e.coli", "stec", "o157", "shiga toxin"]
+    ar_kw: ["الإشريكية القولونية", "إي كولاي", "اي كولاي"]
+  - name: Clostridium botulinum
+    ar: التسمم الوشيقي
+    domain: Food
+    category: pathogen
+    en: ["botulism", "botulinum"]
+    ar_kw: ["التسمم الوشيقي", "البوتيولينوم"]
+  - name: Hepatitis A
+    ar: التهاب الكبد A
+    domain: Food
+    category: pathogen
+    en: ["hepatitis a"]
+    ar_kw: ["التهاب الكبد أ", "التهاب الكبد الوبائي أ"]
+  - name: Norovirus
+    ar: نوروفيروس
+    domain: Food
+    category: pathogen
+    en: ["norovirus"]
+    ar_kw: ["نوروفيروس"]
+  - name: Cronobacter
+    ar: كرونوباكتر
+    domain: Food
+    category: pathogen
+    en: ["cronobacter"]
+    ar_kw: ["كرونوباكتر"]
+  - name: Bacillus cereus
+    ar: العصوية الشمعية
+    domain: Food
+    category: pathogen
+    en: ["bacillus cereus", "cereulide"]
+    ar_kw: ["العصوية الشمعية"]
+  - name: Vibrio
+    ar: الضمة
+    domain: Food
+    category: pathogen
+    en: ["vibrio", "cholera"]
+    ar_kw: ["الكوليرا", "الضمة"]
+
+  # ── Food: chemical ──
+  - name: Aflatoxins
+    ar: الأفلاتوكسين
+    domain: Food
+    category: chemical
+    en: ["aflatoxin", "aflatoxins", "mycotoxin", "ochratoxin"]
+    ar_kw: ["الأفلاتوكسين", "أفلاتوكسين", "السموم الفطرية"]
+  - name: Pesticide residues
+    ar: متبقيات المبيدات
+    domain: Food
+    category: chemical
+    en: ["pesticide residue", "pesticide residues", "chlorpyrifos", "ethylene oxide", "maximum residue limit"]
+    ar_kw: ["متبقيات المبيدات", "بقايا المبيدات", "أكسيد الإيثيلين"]
+  - name: Veterinary drug residues
+    ar: متبقيات الأدوية البيطرية
+    domain: Food
+    category: chemical
+    en: ["veterinary drug residue", "antibiotic residue", "nitrofuran", "chloramphenicol"]
+    ar_kw: ["متبقيات الأدوية البيطرية", "بقايا المضادات الحيوية"]
+  - name: Heavy metals
+    ar: المعادن الثقيلة
+    domain: Food
+    category: chemical
+    en: ["heavy metal", "lead contamination", "mercury", "cadmium", "arsenic"]
+    ar_kw: ["المعادن الثقيلة", "الرصاص", "الزئبق", "الكادميوم", "الزرنيخ"]
+  - name: Undeclared allergen
+    ar: مسببات حساسية غير مصرح بها
+    domain: Food
+    category: allergen
+    en: ["undeclared", "allergen", "undeclared milk", "undeclared peanut", "undeclared sesame", "gluten"]
+    ar_kw: ["مسببات الحساسية", "غير مصرح به", "غير مذكور على الملصق"]
+  - name: Unauthorised substance
+    ar: مادة غير مصرح بها
+    domain: Food
+    category: chemical
+    en: ["unauthorised substance", "unauthorized substance", "sudan dye", "melamine", "unapproved additive"]
+    ar_kw: ["مادة غير مصرح", "صبغة سودان", "الميلامين"]
+
+  # ── Food: physical / fraud ──
+  - name: Foreign body
+    ar: أجسام غريبة
+    domain: Food
+    category: physical
+    en: ["foreign matter", "foreign body", "metal fragments", "glass pieces", "plastic pieces"]
+    ar_kw: ["أجسام غريبة", "قطع معدنية", "قطع زجاج"]
+  - name: Food fraud
+    ar: الغش الغذائي
+    domain: Food
+    category: fraud
+    en: ["food fraud", "adulterated", "adulteration", "counterfeit", "mislabelled", "mislabeled"]
+    ar_kw: ["الغش الغذائي", "غش تجاري", "مغشوش", "منتجات مقلدة"]
+  - name: Foodborne outbreak
+    ar: تفشي مرض منقول بالغذاء
+    domain: Food
+    category: pathogen
+    en: ["food poisoning", "foodborne", "food-borne", "outbreak linked to"]
+    ar_kw: ["تسمم غذائي", "التسمم الغذائي", "حالات تسمم"]
+
+# Generic triggers keep an item through the FR-06 filter but give no hazard on their own.
+triggers:
+  en: ["recall", "recalled", "withdrawal", "border rejection", "import ban", "suspends imports",
+       "food safety", "food alert", "public health alert", "outbreak", "culled", "culling",
+       "quarantine", "veterinary", "epizootic", "zoonotic", "contamination", "contaminated"]
+  ar: ["سحب", "استدعاء", "حظر استيراد", "وقف استيراد", "سلامة الغذاء", "سلامة الأغذية",
+       "تفشي", "إعدام الطيور", "الحجر البيطري", "مرض حيواني", "تلوث", "ملوث", "تحذير"]
+
+# Products and species. `category` keys align with trade_partners.yaml. `species` is the
+# animal name used for animal-disease events (e.g. Beef -> Cattle).
+products:
+  - {name: Poultry, ar: الدواجن, species: Poultry, species_ar: الدواجن, category: poultry, en: ["poultry", "chicken", "broiler", "turkey", "duck", "layer hens", "birds"], ar_kw: ["الدواجن", "دواجن", "الدجاج", "دجاج", "الطيور"]}
+  - {name: Eggs, ar: البيض, species: Poultry, species_ar: الدواجن, category: eggs, en: ["egg", "eggs"], ar_kw: ["البيض", "بيض"]}
+  - {name: Beef, ar: لحوم الأبقار, species: Cattle, species_ar: الأبقار, category: bovine, en: ["beef", "cattle", "cow", "cows", "bovine", "veal"], ar_kw: ["الأبقار", "أبقار", "لحم البقر", "العجول"]}
+  - {name: Sheep and goat meat, ar: لحوم الأغنام والماعز, species: Sheep and goats, species_ar: الأغنام والماعز, category: small_ruminants, en: ["sheep", "lamb", "mutton", "goat", "goats", "small ruminants", "livestock"], ar_kw: ["الأغنام", "أغنام", "الماعز", "الضأن", "المواشي", "مواشي"]}
+  - {name: Camels, ar: الإبل, species: Camels, species_ar: الإبل, category: camels, en: ["camel", "camels"], ar_kw: ["الإبل", "الجمال", "النوق"]}
+  - {name: Pork, ar: لحم الخنزير, species: Pigs, species_ar: الخنازير, category: pork, en: ["pork", "pig", "pigs", "swine", "hog"], ar_kw: ["الخنازير", "خنزير"]}
+  - {name: Horses, ar: الخيول, species: Horses, species_ar: الخيول, category: equine, en: ["horse", "horses", "equine"], ar_kw: ["الخيول", "خيول"]}
+  - {name: Dairy, ar: الألبان, category: dairy, en: ["milk", "dairy", "cheese", "yoghurt", "yogurt", "infant formula", "butter"], ar_kw: ["الألبان", "حليب", "الحليب", "الأجبان", "جبن", "حليب الأطفال"]}
+  - {name: Seafood, ar: المأكولات البحرية, category: seafood, en: ["fish", "seafood", "shrimp", "prawns", "tuna", "oysters", "shellfish", "salmon fillet"], ar_kw: ["الأسماك", "أسماك", "المأكولات البحرية", "الروبيان", "الجمبري"]}
+  - {name: Rice, ar: الأرز, category: grains, en: ["rice", "basmati"], ar_kw: ["الأرز", "أرز"]}
+  - {name: Wheat and flour, ar: القمح والدقيق, category: grains, en: ["wheat", "flour", "grain", "cereal", "barley"], ar_kw: ["القمح", "الدقيق", "الطحين", "الحبوب", "الشعير"]}
+  - {name: Fresh produce, ar: الخضار والفواكه, category: fruit_veg, en: ["vegetables", "fruit", "lettuce", "spinach", "tomato", "tomatoes", "cucumber", "onion", "berries", "melon", "cantaloupe", "mango", "citrus", "dates"], ar_kw: ["الخضار", "الخضروات", "الفواكه", "الفاكهة", "الطماطم", "الخيار", "التمور", "الحمضيات"]}
+  - {name: Nuts and seeds, ar: المكسرات والبذور, category: nuts_spices, en: ["peanut", "pistachio", "almond", "nuts", "sesame", "tahini", "seeds"], ar_kw: ["المكسرات", "الفستق", "اللوز", "السمسم", "الطحينة"]}
+  - {name: Spices and herbs, ar: التوابل والأعشاب, category: nuts_spices, en: ["spice", "spices", "chili powder", "paprika", "turmeric", "cumin", "pepper", "herbs"], ar_kw: ["التوابل", "البهارات", "الفلفل", "الكركم", "الكمون"]}
+  - {name: Processed meat, ar: اللحوم المصنعة, category: bovine, en: ["sausage", "ground beef", "ready-to-eat meat", "deli meat", "ham", "burger"], ar_kw: ["اللحوم المصنعة", "النقانق", "اللحم المفروم"]}
+  - {name: Honey, ar: العسل, category: other, en: ["honey"], ar_kw: ["العسل"]}
+  - {name: Palm trees, ar: أشجار النخيل, category: fruit_veg, en: ["palm tree", "palm trees", "date palm"], ar_kw: ["النخيل", "نخيل"]}

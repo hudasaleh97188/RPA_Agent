@@ -1,0 +1,246 @@
+import { createContext, useContext } from 'react';
+
+export type Lang = 'en' | 'ar';
+
+const en = {
+  appName: 'Risk Watcher',
+  relevance: 'Relevance',
+  hazard: 'Hazard',
+  domain: 'Domain',
+  highSub: 'UAE/GCC affected or import partner',
+  mediumSub: 'MENA or major trade partner',
+  riskSignals: 'risk signals',
+  appSub: 'Food · Animal · Plant',
+  navToday: "Today's digest",
+  navLog: 'Event log',
+  navSources: 'Sources',
+  navRuns: 'Runs',
+  runNow: 'Run now',
+  dryRun: 'Dry run (no Teams/Sheets)',
+  running: 'Running…',
+  high: 'High',
+  medium: 'Medium',
+  low: 'Low',
+  highRel: 'High relevance',
+  mediumRel: 'Medium relevance',
+  lowLogOnly: 'Low · log only',
+  sourcesOk: 'Sources healthy',
+  itemsFetched: 'Items fetched',
+  newEvents: 'New events',
+  updated: 'updated',
+  noRisks: 'No new UAE-relevant risks today',
+  noRisksSub: 'Everything fetched was low relevance or already known. The full log is still searchable.',
+  noRun: 'No runs yet',
+  noRunSub: 'Start the first run to fetch all sources and build today’s digest.',
+  lastRun: 'Last run',
+  nextRun: 'Next scheduled run',
+  scheduleOff: 'Schedule off (manual / GitHub Actions)',
+  trend: 'Events per day · last 14 days',
+  topOrigins: 'Top origins',
+  runHealth: 'Run health',
+  teamsPreview: 'Teams preview',
+  postToTeams: 'Post to Teams',
+  posted: 'Posted to Teams',
+  origin: 'Origin',
+  product: 'Product',
+  species: 'Species',
+  affected: 'Affected',
+  why: 'Why',
+  sources: 'Sources',
+  sourceOne: 'source',
+  sourceMany: 'sources',
+  status: 'Status',
+  note: 'Analyst note',
+  save: 'Save note',
+  saved: 'Saved',
+  followUp: 'Follow-up',
+  falsePositive: 'False positive',
+  close: 'Close',
+  reopen: 'Re-open',
+  newBadge: 'New',
+  updatedBadge: 'Updated',
+  search: 'Search hazard, product, ID, note…',
+  allDomains: 'All domains',
+  allStatuses: 'All statuses',
+  anyTime: 'Any time',
+  lastNDays: (n: number) => `Last ${n} days`,
+  export: 'Export CSV',
+  events: 'events',
+  firstSeen: 'First seen',
+  lastUpdated: 'Last updated',
+  rawItems: 'Source items',
+  classifiedBy: 'classified by',
+  summaryAr: 'Arabic summary',
+  summaryEn: 'English summary',
+  method: 'Method',
+  priority: 'Priority',
+  lastSuccess: 'Last success',
+  never: 'never',
+  test: 'Test',
+  testing: 'Testing…',
+  disabled: 'Disabled',
+  fallback: 'fallback',
+  prefiltered: 'official feed',
+  passes: 'passes filter',
+  filtered: 'filtered out',
+  trigger: 'Trigger',
+  duration: 'Duration',
+  started: 'Started',
+  llm: 'LLM',
+  claudeOn: 'Claude',
+  rulesOnly: 'Rules only',
+  outputs: 'Outputs',
+  notConfigured: 'not configured',
+  stages: { ingest: 'Ingest', normalise: 'Normalise', classify: 'Classify', group: 'Group', summarise: 'Summarise', publish: 'Publish' } as Record<string, string>,
+  domains: { Food: 'Food', Animal: 'Animal', Plant: 'Plant' } as Record<string, string>,
+  statuses: { New: 'New', 'Follow-up': 'Follow-up', 'False positive': 'False positive', Closed: 'Closed' } as Record<string, string>,
+  liveRun: 'Live run',
+  done: 'Done',
+  failed: 'Failed',
+  empty: 'Nothing matches these filters.',
+  openSource: 'Open source',
+  viewAll: 'View all in log',
+  langToggle: 'العربية',
+  theme: 'Theme',
+};
+
+export type Dict = typeof en;
+
+const ar: Dict = {
+  appName: 'مرصد المخاطر',
+  relevance: 'الأولوية',
+  hazard: 'الخطر',
+  domain: 'المجال',
+  highSub: 'الإمارات/الخليج أو شريك استيراد',
+  mediumSub: 'الشرق الأوسط أو شريك تجاري رئيسي',
+  riskSignals: 'إشارة خطر',
+  appSub: 'الغذاء · الحيوان · النبات',
+  navToday: 'موجز اليوم',
+  navLog: 'سجل الأحداث',
+  navSources: 'المصادر',
+  navRuns: 'عمليات التشغيل',
+  runNow: 'تشغيل الآن',
+  dryRun: 'تشغيل تجريبي (دون Teams/Sheets)',
+  running: 'جارٍ التشغيل…',
+  high: 'عالية',
+  medium: 'متوسطة',
+  low: 'منخفضة',
+  highRel: 'أولوية عالية',
+  mediumRel: 'أولوية متوسطة',
+  lowLogOnly: 'منخفضة · في السجل فقط',
+  sourcesOk: 'مصادر تعمل',
+  itemsFetched: 'عناصر مجمّعة',
+  newEvents: 'أحداث جديدة',
+  updated: 'محدّثة',
+  noRisks: 'لا توجد مخاطر جديدة ذات صلة بالإمارات اليوم',
+  noRisksSub: 'كل ما جُمع منخفض الأولوية أو معروف مسبقاً. يبقى السجل الكامل متاحاً للبحث.',
+  noRun: 'لا توجد عمليات تشغيل بعد',
+  noRunSub: 'ابدأ أول عملية تشغيل لجمع المصادر وإعداد موجز اليوم.',
+  lastRun: 'آخر تشغيل',
+  nextRun: 'التشغيل المجدول التالي',
+  scheduleOff: 'الجدولة متوقفة (يدوي / GitHub Actions)',
+  trend: 'الأحداث يومياً · آخر 14 يوماً',
+  topOrigins: 'أبرز دول المنشأ',
+  runHealth: 'سلامة التشغيل',
+  teamsPreview: 'معاينة Teams',
+  postToTeams: 'نشر في Teams',
+  posted: 'تم النشر في Teams',
+  origin: 'المنشأ',
+  product: 'المنتج',
+  species: 'النوع',
+  affected: 'الدول المتأثرة',
+  why: 'السبب',
+  sources: 'المصادر',
+  sourceOne: 'مصدر',
+  sourceMany: 'مصادر',
+  status: 'الحالة',
+  note: 'ملاحظة المحلل',
+  save: 'حفظ الملاحظة',
+  saved: 'تم الحفظ',
+  followUp: 'متابعة',
+  falsePositive: 'إنذار كاذب',
+  close: 'إغلاق',
+  reopen: 'إعادة فتح',
+  newBadge: 'جديد',
+  updatedBadge: 'محدّث',
+  search: 'ابحث عن خطر أو منتج أو رقم أو ملاحظة…',
+  allDomains: 'كل المجالات',
+  allStatuses: 'كل الحالات',
+  anyTime: 'أي وقت',
+  lastNDays: (n: number) => `آخر ${n} أيام`,
+  export: 'تصدير CSV',
+  events: 'حدث',
+  firstSeen: 'أول رصد',
+  lastUpdated: 'آخر تحديث',
+  rawItems: 'عناصر المصادر',
+  classifiedBy: 'صُنّف بواسطة',
+  summaryAr: 'الملخص العربي',
+  summaryEn: 'الملخص الإنجليزي',
+  method: 'الطريقة',
+  priority: 'الأولوية',
+  lastSuccess: 'آخر نجاح',
+  never: 'لم يحدث',
+  test: 'اختبار',
+  testing: 'جارٍ الاختبار…',
+  disabled: 'معطّل',
+  fallback: 'بديل',
+  prefiltered: 'مصدر رسمي',
+  passes: 'يجتاز المرشّح',
+  filtered: 'مستبعد',
+  trigger: 'المشغّل',
+  duration: 'المدة',
+  started: 'البدء',
+  llm: 'النموذج',
+  claudeOn: 'Claude',
+  rulesOnly: 'قواعد فقط',
+  outputs: 'المخرجات',
+  notConfigured: 'غير مهيأ',
+  stages: { ingest: 'الجمع', normalise: 'التوحيد', classify: 'التصنيف', group: 'التجميع', summarise: 'التلخيص', publish: 'النشر' },
+  domains: { Food: 'الغذاء', Animal: 'الحيوان', Plant: 'النبات' },
+  statuses: { New: 'جديد', 'Follow-up': 'متابعة', 'False positive': 'إنذار كاذب', Closed: 'مغلق' },
+  liveRun: 'التشغيل المباشر',
+  done: 'اكتمل',
+  failed: 'فشل',
+  empty: 'لا توجد نتائج مطابقة.',
+  openSource: 'فتح المصدر',
+  viewAll: 'عرض الكل في السجل',
+  langToggle: 'English',
+  theme: 'المظهر',
+};
+
+export const dicts: Record<Lang, Dict> = { en, ar };
+
+export const I18n = createContext<{ t: Dict; lang: Lang }>({ t: en, lang: 'en' });
+export const useT = () => useContext(I18n);
+
+/** Hazard, product/species and origin in the current UI language. */
+export function eventLabels(e: { hazard: string; product: string | null; species: string | null; origin_country: string | null; labels_ar?: { hazard: string; subject: string; origin: string } }, lang: Lang) {
+  const subject = e.product || e.species || '';
+  if (lang === 'ar' && e.labels_ar) {
+    return { hazard: e.labels_ar.hazard || e.hazard, subject: e.labels_ar.subject || subject, origin: e.labels_ar.origin || e.origin_country || '' };
+  }
+  return { hazard: e.hazard, subject, origin: e.origin_country || '' };
+}
+
+export function plural(n: number, one: string, many: string) {
+  return `${n} ${n === 1 ? one : many}`;
+}
+
+export function fmtDate(iso: string | null | undefined, lang: Lang, opts: Intl.DateTimeFormatOptions = { day: 'numeric', month: 'short', year: 'numeric' }) {
+  if (!iso) return '—';
+  return new Intl.DateTimeFormat(lang === 'ar' ? 'ar-AE' : 'en-GB', { timeZone: 'Asia/Dubai', ...opts }).format(new Date(iso));
+}
+
+export function fmtTime(iso: string | null | undefined, lang: Lang) {
+  return fmtDate(iso, lang, { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
+}
+
+export function ago(iso: string | null | undefined, lang: Lang) {
+  if (!iso) return '—';
+  const s = (Date.now() - new Date(iso).getTime()) / 1000;
+  const rtf = new Intl.RelativeTimeFormat(lang === 'ar' ? 'ar' : 'en', { numeric: 'auto' });
+  if (s < 60) return rtf.format(-Math.round(s), 'second');
+  if (s < 3600) return rtf.format(-Math.round(s / 60), 'minute');
+  if (s < 86400) return rtf.format(-Math.round(s / 3600), 'hour');
+  return rtf.format(-Math.round(s / 86400), 'day');
+}

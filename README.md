@@ -13,6 +13,9 @@ The LLM is any model on [OpenRouter](https://openrouter.ai). The default is `ope
 
 ![UI screenshot](docs/screenshot.png)
 
+> **Also in this repo:** [`risk-watcher/`](risk-watcher/README.md), the Food & Animal Risk Watcher. It is a daily bilingual (Arabic/English) digest of food safety, animal disease and plant pest risks for the UAE, built with Crawl4AI and Claude, with a dashboard and a Teams digest.
+
+
 ## Quick start
 
 Requires Node.js 22+.

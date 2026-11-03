@@ -1,0 +1,384 @@
+# Source catalogue for the Risk Watcher (PRD § Source catalogue).
+#
+# Each source is fetched by one adapter:
+#   json   - REST/JSON APIs. `items` is the dotted path to the list, `fields` are
+#            templates ("{a.b}") rendered against each record.
+#   rss    - RSS/Atom via feedparser. `queries` + `{q}` in the url fan out keyword feeds.
+#   gdelt  - GDELT DOC 2.0 article search (rate limited to ~1 query / 5 s).
+#   crawl  - Crawl4AI: renders the listing page (JS included), extracts article links
+#            or a CSS schema, then optionally crawls each new article for clean markdown.
+#   inbox  - IMAP mailbox (WOAH WAHIS alert e-mails).
+#
+# Common keys:
+#   prefiltered: true   official alert feeds skip the keyword filter (FR-06)
+#   country:            reporting country, added to affected countries (regulators only)
+#   enrich: true        fetch full article text with Crawl4AI before classification
+#   fallback:           an alternative config tried when the primary fails (FR-04)
+#   enabled: false      keep in the catalogue but skip during runs
+#
+# Endpoints were written from each provider's public documentation. The build
+# sandbox could not reach them, so verify each one with `watcher test-source <id>`
+# before the pilot.
+
+defaults:
+  timeout: 30          # seconds per request
+  lookback_days: 3     # first run (no watermark) looks this far back
+  max_items: 80        # cap per source per run
+  min_interval: 0      # seconds between requests to the same source
+
+sources:
+  # ── Food: official alert systems ─────────────────────────────────────────
+  - id: rasff
+    name: EU RASFF Window
+    domain: Food
+    lang: [en]
+    priority: P1
+    method: json
+    access: Open data API (2020 onward), no login
+    url: https://webgate.ec.europa.eu/rasff-window/backend/public/notification/search/consolidated/
+    http_method: POST
+    body: {"parameters": {"pageNumber": 1, "itemsPerPage": 50}}
+    items: notifications
+    fields:
+      id: "{notifId}"
+      title: "{subject}"
+      url: "https://webgate.ec.europa.eu/rasff-window/screen/notification/{notifId}"
+      published: "{ecValidationDate}"
+      summary: "{subject} — notified by {notifyingCountry.organizationName}; hazard category {hazardCategory}; product category {productCategory.description}"
+    prefiltered: true
+    fallback:
+      method: crawl
+      url: https://webgate.ec.europa.eu/rasff-window/screen/search
+      link_pattern: "/screen/notification/"
+      wait_for: "css:a[href*='/screen/notification/']"
+
+  - id: uk_fsa
+    name: UK FSA Food Alerts
+    domain: Food
+    lang: [en]
+    priority: P2
+    method: json
+    access: REST API, JSON, no key
+    url: https://data.food.gov.uk/food-alerts/id?_limit=50&_sort=-created
+    items: items
+    fields:
+      id: "{notation}"
+      title: "{title}"
+      url: "{alertURL}"
+      published: "{created}"
+      summary: "{shortTitle}"
+    country: United Kingdom
+    prefiltered: true
+
+  - id: usda_fsis
+    name: USDA FSIS recalls
+    domain: Food
+    lang: [en]
+    priority: P2
+    method: rss
+    access: Recall API + RSS
+    url: https://www.fsis.usda.gov/fsis-content/rss/recalls.xml
+    country: United States
+    prefiltered: true
+
+  - id: fda_recalls
+    name: US FDA recalls
+    domain: Food
+    lang: [en]
+    priority: P2
+    method: rss
+    access: RSS; openFDA enforcement API
+    url: https://www.fda.gov/about-fda/contact-fda/stay-informed/rss-feeds/recalls/rss.xml
+    country: United States
+    prefiltered: false
+    fallback:
+      method: json
+      url: "https://api.fda.gov/food/enforcement.json?search=report_date:[{since:%Y%m%d}+TO+{today:%Y%m%d}]&limit=100"
+      items: results
+      fields:
+        id: "{recall_number}"
+        title: "{recalling_firm}: {product_description}"
+        url: "https://www.accessdata.fda.gov/scripts/ires/index.cfm"
+        published: "{report_date}"
+        summary: "{reason_for_recall} ({classification}; distribution: {distribution_pattern})"
+      prefiltered: true
+
+  - id: canada_recalls
+    name: Canada recalls and safety alerts
+    domain: Food
+    lang: [en, fr]
+    priority: P3
+    method: json
+    access: Daily open-data JSON file
+    url: https://recalls-rappels.canada.ca/sites/default/files/opendata-donneesouvertes/HCRSAMOpenData.json
+    items: ""
+    filter: {Category: "Food"}
+    fields:
+      id: "{NID}"
+      title: "{Title}"
+      url: "{URL}"
+      published: "{Last updated}"
+      summary: "{Issue} — {Product}"
+    country: Canada
+    prefiltered: true
+
+  - id: sfda
+    name: Saudi SFDA warnings
+    domain: Food
+    lang: [ar, en]
+    priority: P1
+    method: crawl
+    access: Scrape listing page
+    url: https://www.sfda.gov.sa/en/warnings
+    link_pattern: "/warnings/\\d+|/node/\\d+"
+    enrich: true
+    country: Saudi Arabia
+    prefiltered: true
+
+  # ── UAE regulators and agencies ──────────────────────────────────────────
+  - id: moccae
+    name: MOCCAE news
+    domain: Food / Animal
+    lang: [ar, en]
+    priority: P1
+    method: crawl
+    access: Scrape website + X account
+    url: https://www.moccae.gov.ae/en/media-center/news.aspx
+    link_pattern: "/media-center/news/"
+    enrich: true
+    country: United Arab Emirates
+
+  - id: wam
+    name: WAM (Emirates News Agency)
+    domain: All
+    lang: [ar, en]
+    priority: P1
+    method: crawl
+    access: Scrape news section
+    url: https://www.wam.ae/en
+    link_pattern: "/en/article/"
+    enrich: true
+
+  - id: wam_ar
+    name: WAM (Arabic)
+    domain: All
+    lang: [ar]
+    priority: P1
+    method: crawl
+    access: Scrape news section
+    url: https://www.wam.ae/ar
+    link_pattern: "/ar/article/"
+    enrich: true
+
+  - id: adafsa
+    name: ADAFSA news
+    domain: All
+    lang: [ar, en]
+    priority: P2
+    method: crawl
+    access: Scrape news pages (feeds to verify)
+    url: https://www.adafsa.gov.ae/English/MediaCenter/News/Pages/default.aspx
+    link_pattern: "/MediaCenter/News/"
+    enrich: true
+    country: United Arab Emirates
+
+  - id: dubai_municipality
+    name: Dubai Municipality news
+    domain: All
+    lang: [ar, en]
+    priority: P2
+    method: crawl
+    access: Scrape news pages (feeds to verify)
+    url: https://www.dm.gov.ae/media-centre/news/
+    link_pattern: "/news/|/media-centre/"
+    enrich: true
+    country: United Arab Emirates
+
+  - id: adphc
+    name: ADPHC news
+    domain: All
+    lang: [ar, en]
+    priority: P2
+    method: crawl
+    access: Scrape news pages (feeds to verify)
+    url: https://www.adphc.gov.ae/en/Media-Centre/News
+    link_pattern: "/Media-Centre/News/"
+    enrich: true
+    country: United Arab Emirates
+
+  # ── Animal and zoonotic ──────────────────────────────────────────────────
+  - id: woah_wahis
+    name: WOAH WAHIS alerts
+    domain: Animal
+    lang: [en]
+    priority: P1
+    method: inbox
+    access: Alert mailing list read from an inbox; no documented API
+    from_filter: woah
+    folder: INBOX
+    prefiltered: true
+
+  - id: fao_empres
+    name: FAO EMPRES-i+
+    domain: Animal
+    lang: [en]
+    priority: P2
+    method: crawl
+    access: Scrape / export (method to confirm)
+    url: https://empres-i.apps.fao.org/
+    link_pattern: "/event/|/epidemiology/"
+    wait_for: "css:body"
+    enabled: false   # method to confirm (PRD); enable once the export route is agreed
+
+  - id: who_don
+    name: WHO Disease Outbreak News
+    domain: Zoonotic
+    lang: [en]
+    priority: P2
+    method: json
+    access: Undocumented JSON endpoint; RSS fallback
+    url: "https://www.who.int/api/news/diseaseoutbreaknews?$orderby=PublicationDate%20desc&$top=30"
+    items: value
+    fields:
+      id: "{Id}"
+      title: "{Title}"
+      url: "https://www.who.int/emergencies/disease-outbreak-news/item/{UrlName}"
+      published: "{PublicationDate}"
+      summary: "{Summary}"
+    fallback:
+      method: rss
+      url: https://www.who.int/rss-feeds/news-english.xml
+
+  - id: cidrap
+    name: CIDRAP
+    domain: Animal / Food
+    lang: [en]
+    priority: P2
+    method: rss
+    access: RSS
+    url: https://www.cidrap.umn.edu/news/rss.xml
+    fallback:
+      method: crawl
+      url: https://www.cidrap.umn.edu/avian-influenza-bird-flu
+      link_pattern: "/avian-influenza-bird-flu/|/foodborne-disease/"
+
+  # ── Plant ────────────────────────────────────────────────────────────────
+  - id: eppo
+    name: EPPO Reporting Service
+    domain: Plant
+    lang: [en]
+    priority: P3
+    method: crawl
+    access: Monthly issue, email or scrape
+    url: https://gd.eppo.int/reporting/
+    link_pattern: "/reporting/article-\\d+|/reporting/Rse-"
+    prefiltered: true
+
+  - id: ippc
+    name: IPPC pest reports
+    domain: Plant
+    lang: [en]
+    priority: P3
+    method: crawl
+    access: Scrape reporting system + monthly summary
+    url: https://www.ippc.int/en/countries/all/pestreport/
+    link_pattern: "/pestreports/"
+    prefiltered: true
+
+  # ── News ─────────────────────────────────────────────────────────────────
+  - id: gdelt
+    name: GDELT DOC 2.0
+    domain: News
+    lang: [multi]
+    priority: P1
+    method: gdelt
+    access: Free API, 65 languages, about 1 query per 5 s
+    min_interval: 5.5
+    timespan: 1d
+    queries:
+      - '("avian influenza" OR "bird flu" OR H5N1 OR "foot-and-mouth" OR "african swine fever" OR "lumpy skin")'
+      - '(recall OR "food poisoning" OR salmonella OR listeria OR "e. coli") (food OR meat OR poultry OR dairy)'
+      - '("plant pest" OR "red palm weevil" OR "fruit fly" OR locust) (outbreak OR detected OR quarantine)'
+      - '(UAE OR "Abu Dhabi" OR Dubai OR GCC) (food safety OR animal disease OR "import ban")'
+    fallback:
+      method: rss
+      url: "https://news.google.com/rss/search?q={q}+when:1d&hl=en-AE&gl=AE&ceid=AE:en"
+      queries: ["bird flu outbreak", "food recall salmonella", "african swine fever", "import ban poultry UAE"]
+
+  - id: google_news_en
+    name: Google News RSS (EN)
+    domain: News
+    lang: [en]
+    priority: P1
+    method: rss
+    access: Keyword feeds, hl=en
+    min_interval: 1
+    url: "https://news.google.com/rss/search?q={q}+when:1d&hl=en-AE&gl=AE&ceid=AE:en"
+    queries:
+      - "bird flu outbreak"
+      - "avian influenza poultry"
+      - "foot and mouth disease"
+      - "african swine fever"
+      - "lumpy skin disease"
+      - "food recall salmonella OR listeria"
+      - "food safety UAE"
+      - "import ban poultry OR meat"
+      - "red palm weevil OR plant pest"
+
+  - id: google_news_ar
+    name: Google News RSS (AR)
+    domain: News
+    lang: [ar]
+    priority: P1
+    method: rss
+    access: Keyword feeds, hl=ar
+    min_interval: 1
+    url: "https://news.google.com/rss/search?q={q}+when:1d&hl=ar&gl=AE&ceid=AE:ar"
+    queries:
+      - "إنفلونزا الطيور"
+      - "الحمى القلاعية"
+      - "حمى الخنازير الأفريقية"
+      - "سحب منتج غذائي"
+      - "تسمم غذائي"
+      - "سلامة الغذاء الإمارات"
+      - "حظر استيراد الدواجن"
+      - "سوسة النخيل الحمراء"
+
+  - id: uae_outlets
+    name: UAE outlets
+    domain: News
+    lang: [ar, en]
+    priority: P2
+    method: crawl
+    access: RSS where available, else scrape
+    urls:
+      - https://gulfnews.com/uae/health
+      - https://www.khaleejtimes.com/uae
+      - https://www.thenationalnews.com/uae/
+      - https://www.aletihad.ae/
+      - https://www.alkhaleej.ae/
+      - https://www.albayan.ae/uae
+    link_pattern: "/uae/|/news/|/article/|/\\d{4}/\\d{2}/\\d{2}/"
+    min_title_chars: 30
+
+  - id: food_safety_news
+    name: Food Safety News
+    domain: News
+    lang: [en]
+    priority: P3
+    method: rss
+    access: RSS (recalls)
+    url: https://www.foodsafetynews.com/feed/
+
+  - id: trade_press
+    name: Food Navigator, WATTPoultry
+    domain: Trade
+    lang: [en]
+    priority: P3
+    method: crawl
+    access: RSS / scrape
+    urls:
+      - https://www.foodnavigator.com/
+      - https://www.wattagnet.com/broilers-turkeys/diseases-health
+    link_pattern: "/Article/|/news/|/diseases-health/"
+    min_title_chars: 30

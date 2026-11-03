@@ -3,3 +3,10 @@ dist/
 .env
 .playwright-mcp/
 *.log
+
+# Risk Watcher
+.venv/
+risk-watcher/data/
+__pycache__/
+*.egg-info/
+.pytest_cache/

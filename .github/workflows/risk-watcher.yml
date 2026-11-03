@@ -1,0 +1,95 @@
+# Food & Animal Risk Watcher: daily run (FR-01).
+# 06:00 GST = 02:00 UTC, Monday–Friday (UAE working week). Manual re-runs via "Run workflow".
+name: Risk Watcher daily digest
+
+on:
+  schedule:
+    - cron: "0 2 * * 1-5"
+  workflow_dispatch:
+    inputs:
+      publish:
+        description: "Post to Teams and Google Sheets"
+        type: boolean
+        default: true
+      sources:
+        description: "Comma-separated source ids (empty = all)"
+        type: string
+        default: ""
+
+concurrency:
+  group: risk-watcher
+  cancel-in-progress: false
+
+jobs:
+  run:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: risk-watcher
+    env:
+      RW_DB_PATH: ${{ github.workspace }}/risk-watcher/data/watcher.db
+      RW_BROWSER_NO_SANDBOX: "true"
+      ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+      TEAMS_WEBHOOK_URL: ${{ secrets.TEAMS_WEBHOOK_URL }}
+      RW_DASHBOARD_URL: ${{ vars.RW_DASHBOARD_URL }}
+      GOOGLE_SHEETS_ID: ${{ secrets.GOOGLE_SHEETS_ID }}
+      IMAP_HOST: ${{ secrets.IMAP_HOST }}
+      IMAP_USER: ${{ secrets.IMAP_USER }}
+      IMAP_PASSWORD: ${{ secrets.IMAP_PASSWORD }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: risk-watcher/pyproject.toml
+
+      - name: Install
+        run: |
+          pip install -e ".[sheets]"
+          python -m playwright install --with-deps chromium
+
+      - name: Google service account
+        if: ${{ env.GOOGLE_SHEETS_ID != '' }}
+        env:
+          SA_JSON: ${{ secrets.GOOGLE_SERVICE_ACCOUNT_JSON }}
+        run: |
+          printf '%s' "$SA_JSON" > "$RUNNER_TEMP/sa.json"
+          echo "GOOGLE_SERVICE_ACCOUNT_FILE=$RUNNER_TEMP/sa.json" >> "$GITHUB_ENV"
+
+      # The SQLite log carries watermarks and event ids between runs.
+      - name: Restore state
+        uses: actions/cache/restore@v4
+        with:
+          path: risk-watcher/data
+          key: watcher-db-${{ github.run_id }}
+          restore-keys: watcher-db-
+
+      - name: Run
+        env:
+          EVENT: ${{ github.event_name }}
+          PUBLISH: ${{ inputs.publish }}
+          SOURCES: ${{ inputs.sources }}
+        run: |
+          ARGS=(--trigger "$([ "$EVENT" = schedule ] && echo schedule || echo manual)")
+          if [ "$EVENT" = workflow_dispatch ] && [ "$PUBLISH" != "true" ]; then ARGS+=(--no-publish); fi
+          if [ -n "$SOURCES" ]; then ARGS+=(--sources "$SOURCES"); fi
+          watcher run "${ARGS[@]}"
+          watcher digest > data/teams-card.json
+
+      - name: Save state
+        if: always()
+        uses: actions/cache/save@v4
+        with:
+          path: risk-watcher/data
+          key: watcher-db-${{ github.run_id }}
+
+      - name: Upload log and digest
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: risk-watcher-${{ github.run_id }}
+          path: risk-watcher/data/
+          retention-days: 30

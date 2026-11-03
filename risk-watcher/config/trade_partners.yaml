@@ -1,0 +1,27 @@
+# UAE import partners by product category (the data behind the `relevance-scoring` skill).
+#
+# FR-08: an item is HIGH relevance when the UAE/GCC is affected, or when its origin
+# country is a known UAE import partner for that product category.
+#
+# STARTER LIST, NOT AUTHORITATIVE. Open question 3 in the PRD ("What list of UAE
+# import partners by product should drive relevance scoring?") is still open. These
+# entries are placeholders for the pilot set-up. Replace them with ADAFSA / MOCCAE
+# import statistics before the pilot starts.
+partners:
+  poultry: [Brazil, United States, France, Ukraine, Saudi Arabia, Oman, Turkey, Poland, Argentina]
+  eggs: [Oman, Saudi Arabia, Turkey, India, Ukraine]
+  bovine: [India, Australia, Brazil, Pakistan, New Zealand, United States]
+  small_ruminants: [Australia, India, Pakistan, Sudan, Somalia, Kenya, Ethiopia, New Zealand, Jordan]
+  camels: [Saudi Arabia, Oman, Sudan, Somalia]
+  equine: [United Kingdom, Ireland, France, Germany, Netherlands, United States]
+  dairy: [Saudi Arabia, New Zealand, France, Netherlands, Ireland, Germany, Denmark, Oman]
+  seafood: [India, Oman, Vietnam, Thailand, Norway, Indonesia, Sri Lanka]
+  grains: [India, Pakistan, Thailand, Australia, Canada, Russia, Kazakhstan, Ukraine]
+  fruit_veg: [India, Egypt, Jordan, Lebanon, Saudi Arabia, Turkey, Iran, Pakistan, Spain, South Africa, China, Netherlands]
+  nuts_spices: [India, Iran, Turkey, United States, Sri Lanka, China, Vietnam]
+  pork: []
+  other: [India, China, United States]
+
+# MEDIUM relevance: MENA (from countries.yaml) or one of these major trade partners.
+major_partners: [India, China, United States, Saudi Arabia, Brazil, Australia, France, Germany,
+                 United Kingdom, Turkey, Pakistan, Egypt, Oman, Netherlands, Japan, Thailand]

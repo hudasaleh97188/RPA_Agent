@@ -1,0 +1,34 @@
+[project]
+name = "risk-watcher"
+version = "0.1.0"
+description = "Food & Animal Risk Watcher: daily bilingual digest of food safety, animal disease and plant pest risks relevant to the UAE."
+requires-python = ">=3.11"
+dependencies = [
+  "crawl4ai>=0.9.5",
+  "anthropic>=2.4.0",
+  "fastapi>=0.115",
+  "uvicorn[standard]>=0.30",
+  "httpx>=0.27",
+  "feedparser>=6.0",
+  "pyyaml>=6.0",
+  "pydantic>=2.8",
+]
+
+[project.optional-dependencies]
+sheets = ["gspread>=6.1"]
+dev = ["pytest>=8", "pytest-asyncio>=0.24"]
+
+[project.scripts]
+watcher = "watcher.cli:main"
+
+[build-system]
+requires = ["setuptools>=69"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools.packages.find]
+include = ["watcher*"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"

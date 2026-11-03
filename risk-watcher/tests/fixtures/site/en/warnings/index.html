@@ -1,0 +1,12 @@
+<!doctype html><html><head><meta charset="utf-8"><title>Warnings</title></head><body>
+<nav><a href="/en/about">About the authority</a></nav>
+<main id="list"></main>
+<script>
+// Rendered client-side, like many regulator portals: plain HTTP would see no links.
+const rows = [
+  ["/en/warnings/1012", "Warning against a brand of frozen chicken contaminated with Salmonella"],
+  ["/en/warnings/1013", "تحذير من منتج حليب أطفال لاحتوائه على بكتيريا كرونوباكتر"],
+  ["/en/warnings/1014", "Short"],
+];
+document.getElementById("list").innerHTML = rows.map(([h, t]) => `<article><a href="${h}">${t}</a></article>`).join("");
+</script></body></html>

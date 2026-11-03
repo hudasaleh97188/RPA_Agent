@@ -1,0 +1,72 @@
+# Country names (English canonical, Arabic, aliases) and the region tags used by
+# relevance scoring. Regions: GCC (includes the UAE), MENA, EU.
+# match_name: false = the English name is ambiguous ("turkey" the bird, Georgia the
+# US state), so only the aliases are matched in text.
+- {name: United Arab Emirates, ar: الإمارات, regions: [GCC, MENA], aliases: ["uae", "emirates", "abu dhabi", "dubai", "sharjah", "al ain", "ajman", "ras al khaimah", "fujairah", "umm al quwain"], ar_aliases: ["الإمارات", "الامارات", "أبوظبي", "أبو ظبي", "ابوظبي", "دبي", "الشارقة", "العين", "عجمان", "رأس الخيمة", "الفجيرة", "أم القيوين"]}
+- {name: Saudi Arabia, ar: السعودية, regions: [GCC, MENA], aliases: ["saudi", "ksa", "riyadh", "jeddah"], ar_aliases: ["السعودية", "المملكة العربية السعودية", "الرياض", "جدة"]}
+- {name: Oman, ar: عُمان, regions: [GCC, MENA], aliases: ["sultanate of oman", "muscat"], ar_aliases: ["عمان", "سلطنة عمان", "مسقط"]}
+- {name: Qatar, ar: قطر, regions: [GCC, MENA], aliases: ["doha"], ar_aliases: ["قطر", "الدوحة"]}
+- {name: Kuwait, ar: الكويت, regions: [GCC, MENA], aliases: [], ar_aliases: ["الكويت"]}
+- {name: Bahrain, ar: البحرين, regions: [GCC, MENA], aliases: ["manama"], ar_aliases: ["البحرين", "المنامة"]}
+- {name: Egypt, ar: مصر, regions: [MENA], aliases: ["cairo"], ar_aliases: ["مصر", "القاهرة"]}
+- {name: Jordan, ar: الأردن, regions: [MENA], aliases: ["amman"], ar_aliases: ["الأردن", "الاردن"]}
+- {name: Lebanon, ar: لبنان, regions: [MENA], aliases: ["beirut"], ar_aliases: ["لبنان", "بيروت"]}
+- {name: Syria, ar: سوريا, regions: [MENA], aliases: [], ar_aliases: ["سوريا", "سورية"]}
+- {name: Iraq, ar: العراق, regions: [MENA], aliases: ["baghdad"], ar_aliases: ["العراق", "بغداد"]}
+- {name: Iran, ar: إيران, regions: [MENA], aliases: ["tehran"], ar_aliases: ["إيران", "ايران", "طهران"]}
+- {name: Yemen, ar: اليمن, regions: [MENA], aliases: [], ar_aliases: ["اليمن"]}
+- {name: Morocco, ar: المغرب, regions: [MENA], aliases: [], ar_aliases: ["المغرب"]}
+- {name: Algeria, ar: الجزائر, regions: [MENA], aliases: [], ar_aliases: ["الجزائر"]}
+- {name: Tunisia, ar: تونس, regions: [MENA], aliases: [], ar_aliases: ["تونس"]}
+- {name: Libya, ar: ليبيا, regions: [MENA], aliases: [], ar_aliases: ["ليبيا"]}
+- {name: Sudan, ar: السودان, regions: [MENA], aliases: [], ar_aliases: ["السودان"]}
+- {name: Somalia, ar: الصومال, regions: [], aliases: [], ar_aliases: ["الصومال"]}
+- {name: Ethiopia, ar: إثيوبيا, regions: [], aliases: [], ar_aliases: ["إثيوبيا", "اثيوبيا"]}
+- {name: Kenya, ar: كينيا, regions: [], aliases: [], ar_aliases: ["كينيا"]}
+- {name: South Africa, ar: جنوب أفريقيا, regions: [], aliases: [], ar_aliases: ["جنوب أفريقيا", "جنوب افريقيا"]}
+- {name: Nigeria, ar: نيجيريا, regions: [], aliases: [], ar_aliases: ["نيجيريا"]}
+- {name: Turkey, ar: تركيا, regions: [], match_name: false, aliases: ["türkiye", "turkiye", "turkish", "ankara", "istanbul"], ar_aliases: ["تركيا"]}
+- {name: India, ar: الهند, regions: [], aliases: [], ar_aliases: ["الهند"]}
+- {name: Pakistan, ar: باكستان, regions: [], aliases: [], ar_aliases: ["باكستان"]}
+- {name: Bangladesh, ar: بنغلاديش, regions: [], aliases: [], ar_aliases: ["بنغلاديش"]}
+- {name: Sri Lanka, ar: سريلانكا, regions: [], aliases: [], ar_aliases: ["سريلانكا"]}
+- {name: China, ar: الصين, regions: [], aliases: ["chinese"], ar_aliases: ["الصين"]}
+- {name: Japan, ar: اليابان, regions: [], aliases: [], ar_aliases: ["اليابان"]}
+- {name: South Korea, ar: كوريا الجنوبية, regions: [], aliases: ["korea"], ar_aliases: ["كوريا الجنوبية", "كوريا"]}
+- {name: Philippines, ar: الفلبين, regions: [], aliases: [], ar_aliases: ["الفلبين"]}
+- {name: Vietnam, ar: فيتنام, regions: [], aliases: ["viet nam"], ar_aliases: ["فيتنام"]}
+- {name: Thailand, ar: تايلاند, regions: [], aliases: [], ar_aliases: ["تايلاند"]}
+- {name: Indonesia, ar: إندونيسيا, regions: [], aliases: [], ar_aliases: ["إندونيسيا", "اندونيسيا"]}
+- {name: Malaysia, ar: ماليزيا, regions: [], aliases: [], ar_aliases: ["ماليزيا"]}
+- {name: Australia, ar: أستراليا, regions: [], aliases: [], ar_aliases: ["أستراليا", "استراليا"]}
+- {name: New Zealand, ar: نيوزيلندا, regions: [], aliases: [], ar_aliases: ["نيوزيلندا"]}
+- {name: United States, ar: الولايات المتحدة, regions: [], aliases: ["usa", "u.s.", "united states of america", "american"], ar_aliases: ["الولايات المتحدة", "أمريكا", "امريكا"]}
+- {name: Canada, ar: كندا, regions: [], aliases: [], ar_aliases: ["كندا"]}
+- {name: Mexico, ar: المكسيك, regions: [], aliases: [], ar_aliases: ["المكسيك"]}
+- {name: Brazil, ar: البرازيل, regions: [], aliases: ["brasil"], ar_aliases: ["البرازيل"]}
+- {name: Argentina, ar: الأرجنتين, regions: [], aliases: [], ar_aliases: ["الأرجنتين", "الارجنتين"]}
+- {name: Uruguay, ar: الأوروغواي, regions: [], aliases: [], ar_aliases: ["الأوروغواي", "الاوروغواي"]}
+- {name: Chile, ar: تشيلي, regions: [], aliases: [], ar_aliases: ["تشيلي", "تشيلى"]}
+- {name: United Kingdom, ar: المملكة المتحدة, regions: [], aliases: ["uk", "britain", "england", "scotland", "wales"], ar_aliases: ["المملكة المتحدة", "بريطانيا"]}
+- {name: Ireland, ar: أيرلندا, regions: [EU], aliases: [], ar_aliases: ["أيرلندا", "ايرلندا"]}
+- {name: France, ar: فرنسا, regions: [EU], aliases: [], ar_aliases: ["فرنسا"]}
+- {name: Germany, ar: ألمانيا, regions: [EU], aliases: [], ar_aliases: ["ألمانيا", "المانيا"]}
+- {name: Netherlands, ar: هولندا, regions: [EU], aliases: ["holland", "the netherlands"], ar_aliases: ["هولندا"]}
+- {name: Belgium, ar: بلجيكا, regions: [EU], aliases: [], ar_aliases: ["بلجيكا"]}
+- {name: Spain, ar: إسبانيا, regions: [EU], aliases: [], ar_aliases: ["إسبانيا", "اسبانيا"]}
+- {name: Italy, ar: إيطاليا, regions: [EU], aliases: [], ar_aliases: ["إيطاليا", "ايطاليا"]}
+- {name: Poland, ar: بولندا, regions: [EU], aliases: [], ar_aliases: ["بولندا"]}
+- {name: Hungary, ar: المجر, regions: [EU], aliases: [], ar_aliases: ["المجر", "هنغاريا"]}
+- {name: Romania, ar: رومانيا, regions: [EU], aliases: [], ar_aliases: ["رومانيا"]}
+- {name: Bulgaria, ar: بلغاريا, regions: [EU], aliases: [], ar_aliases: ["بلغاريا"]}
+- {name: Greece, ar: اليونان, regions: [EU], aliases: [], ar_aliases: ["اليونان"]}
+- {name: Denmark, ar: الدنمارك, regions: [EU], aliases: [], ar_aliases: ["الدنمارك"]}
+- {name: Sweden, ar: السويد, regions: [EU], aliases: [], ar_aliases: ["السويد"]}
+- {name: Austria, ar: النمسا, regions: [EU], aliases: [], ar_aliases: ["النمسا"]}
+- {name: Czechia, ar: التشيك, regions: [EU], aliases: ["czech republic"], ar_aliases: ["التشيك"]}
+- {name: Portugal, ar: البرتغال, regions: [EU], aliases: [], ar_aliases: ["البرتغال"]}
+- {name: Ukraine, ar: أوكرانيا, regions: [], aliases: [], ar_aliases: ["أوكرانيا", "اوكرانيا"]}
+- {name: Norway, ar: النرويج, regions: [], aliases: [], ar_aliases: ["النرويج"]}
+- {name: Russia, ar: روسيا, regions: [], aliases: ["russian federation"], ar_aliases: ["روسيا"]}
+- {name: Kazakhstan, ar: كازاخستان, regions: [], aliases: [], ar_aliases: ["كازاخستان"]}
+- {name: Georgia, ar: جورجيا, regions: [], match_name: false, aliases: ["tbilisi", "republic of georgia"], ar_aliases: ["جورجيا"]}
