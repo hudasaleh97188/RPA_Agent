@@ -34,7 +34,7 @@ export class StagehandBackend implements BrowserBackend {
   private secrets: Record<string, string> = {};
 
   /** Credentials are passed to Stagehand as variables, so its LLM only sees %username% / %password%. */
-  setSecrets(creds: { username?: string; password?: string }): void {
+  setSecrets(creds: { username?: string; password?: string }, _startUrl?: string): void {
     if (creds.username) this.secrets.username = creds.username;
     if (creds.password) this.secrets.password = creds.password;
   }

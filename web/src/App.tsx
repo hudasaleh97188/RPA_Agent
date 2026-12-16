@@ -35,6 +35,7 @@ interface FormState {
   model: string;
   maxSteps: string;
   backend: string;
+  checks: string;
 }
 
 const EXAMPLES: Record<string, Pick<FormState, 'url' | 'schema' | 'instructions'>> = {
@@ -83,6 +84,7 @@ const EMPTY: FormState = {
   model: '',
   maxSteps: '',
   backend: '',
+  checks: '',
 };
 
 function loadForm(): FormState {
@@ -139,9 +141,18 @@ export default function App() {
     }
   })();
 
+  const checksError = (() => {
+    if (!form.checks.trim()) return null;
+    try {
+      return Array.isArray(JSON.parse(form.checks)) ? null : 'Must be a JSON array';
+    } catch (e) {
+      return `Invalid JSON: ${(e as Error).message}`;
+    }
+  })();
+
   async function run(e: React.FormEvent) {
     e.preventDefault();
-    if (schemaError) return;
+    if (schemaError || checksError) return;
     setEvents([]);
     setResult(null);
     setError(null);
@@ -165,6 +176,7 @@ export default function App() {
           model: form.model || undefined,
           maxSteps: form.maxSteps ? Number(form.maxSteps) : undefined,
           backend: form.backend || undefined,
+          checks: form.checks.trim() ? JSON.parse(form.checks) : undefined,
         }),
       });
       if (!res.ok || !res.body) throw new Error((await res.text()) || `HTTP ${res.status}`);
@@ -284,6 +296,18 @@ export default function App() {
                 ))}
               </select>
             </label>
+            <label>
+              Result checks <small>(optional JSON, e.g. the filters that must be applied)</small>
+              <textarea
+                className="mono"
+                rows={3}
+                value={form.checks}
+                onChange={set('checks')}
+                spellCheck={false}
+                placeholder='[{"path": "filters.region", "equals": "GCC"}, {"path": "rows", "minCount": 1}]'
+              />
+              {checksError && <span className="field-error">{checksError}</span>}
+            </label>
           </details>
 
           <div className="actions">
@@ -292,7 +316,7 @@ export default function App() {
                 Stop
               </button>
             ) : (
-              <button type="submit" disabled={Boolean(schemaError)}>
+              <button type="submit" disabled={Boolean(schemaError || checksError)}>
                 Run agent
               </button>
             )}

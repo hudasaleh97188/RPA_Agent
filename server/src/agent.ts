@@ -1,6 +1,7 @@
 import { createBackend, isBackendName, type BackendName, type BrowserBackend, type BrowserTool } from './backends/index.js';
 import { chat, type ChatMessage, type ToolDef } from './llm.js';
-import { buildTrace, deleteTrace, loadTrace, parseToolJson, saveTrace, traceKey, type Trace, type TraceStep } from './replay.js';
+import { runChecks, type Check } from './checks.js';
+import { buildTrace, deleteTrace, loadTrace, parseToolJson, resolveLocator, saveTrace, traceKey, type Trace, type TraceStep } from './replay.js';
 import { makeValidator, toJsonSchema } from './schema.js';
 
 export interface RunInput {
@@ -15,6 +16,8 @@ export interface RunInput {
   backend?: BackendName;
   /** Replay a recorded run with no LLM when possible. Default: on, unless RPA_REPLAY=off. */
   replay?: boolean;
+  /** Business checks on the result (e.g. applied filter values), enforced on LLM runs and replays. */
+  checks?: Check[];
 }
 
 export interface RunUsage {
@@ -54,7 +57,8 @@ export function resolveBackend(name?: unknown): BackendName {
 
 export async function runAgent(input: RunInput, emit: (e: AgentEvent) => void, signal?: AbortSignal): Promise<unknown> {
   const schema = toJsonSchema(input.outputSchema);
-  const validate = makeValidator(schema);
+  const validateSchema = makeValidator(schema);
+  const validate = (d: unknown) => validateSchema(d) ?? runChecks(d, input.checks);
   const model = input.model?.trim() || process.env.OPENROUTER_MODEL || 'openrouter/free';
   const maxSteps = input.maxSteps || Number(process.env.MAX_STEPS) || 40;
   const backendName = resolveBackend(input.backend);
@@ -76,7 +80,7 @@ export async function runAgent(input: RunInput, emit: (e: AgentEvent) => void, s
 
   // 1. Replay a recorded run with no LLM at all.
   const replayOn = (input.replay ?? process.env.RPA_REPLAY !== 'off') && backendName !== 'stagehand';
-  const key = traceKey(backendName, input.url, input.instructions, schema);
+  const key = traceKey(backendName, input.url, input.instructions, { schema, checks: input.checks ?? [] });
   if (replayOn) {
     const trace = await loadTrace(key);
     if (trace) {
@@ -94,14 +98,14 @@ export async function runAgent(input: RunInput, emit: (e: AgentEvent) => void, s
 
   // 2. Normal LLM-driven run.
   const browser = createBackend(backendName);
-  browser.setSecrets?.(creds);
+  browser.setSecrets?.(creds, input.url);
   emit({ type: 'status', message: `Starting browser (${backendName})…` });
   try {
     const browserTools = await browser.start();
     const tools = buildTools(browserTools, schema);
     const canReplay = replayOn && browserTools.some((t) => EVAL_TOOLS.has(t.name));
     const messages: ChatMessage[] = [
-      { role: 'system', content: systemPrompt(schema, Boolean(creds.username || creds.password), backendName, canReplay) },
+      { role: 'system', content: systemPrompt(schema, Boolean(creds.username || creds.password), backendName, canReplay, input.checks) },
       { role: 'user', content: userPrompt(input) },
     ];
     const calls: Array<TraceStep & { output: string; isError: boolean }> = [];
@@ -157,7 +161,7 @@ export async function runAgent(input: RunInput, emit: (e: AgentEvent) => void, s
           if (typeof data === 'string') data = extractJson(data) ?? data;
           const errors = validate(data);
           if (errors) {
-            const text = `Result does not match the schema:\n${errors}\nFix it and call ${SUBMIT} again.`;
+            const text = `Result does not match the schema or the checks:\n${errors}\nFix it and call ${SUBMIT} again.`;
             emit({ type: 'tool_result', step, name, text, isError: true });
             messages.push({ role: 'tool', tool_call_id: call.id, content: text });
           } else {
@@ -213,18 +217,35 @@ async function replay(
   emit: (e: AgentEvent) => void,
 ): Promise<unknown> {
   const browser: BrowserBackend = createBackend(backendName);
+  browser.setSecrets?.(creds, trace.url);
   try {
     await browser.start();
     for (const s of [...trace.steps, trace.extract]) {
-      emit({ type: 'tool_call', step: 0, name: s.name, args: s.args });
-      const out = await browser.call(s.name, substituteSecrets(s.args, creds));
+      let args = s.args;
+      if (s.locator) {
+        // Find the element again by role + name: refs are renumbered when the page changes,
+        // and a stale ref could silently click the wrong button or filter.
+        const snap = await browser.call('browser_snapshot', {});
+        const ref = snap.isError ? null : resolveLocator(snap.text, s.locator);
+        if (!ref) {
+          emit({ type: 'status', message: `Replay stopped: ${s.locator.role} "${s.locator.name}" is no longer on the page.` });
+          return undefined;
+        }
+        args = { ...args, [s.locator.arg]: `${s.locator.prefix}${ref}` };
+      }
+      emit({ type: 'tool_call', step: 0, name: s.name, args });
+      const out = await browser.call(s.name, browser.setSecrets ? args : substituteSecrets(args, creds));
       if (out.isError) {
         emit({ type: 'tool_result', step: 0, name: s.name, text: truncate(redact(out.text, secrets)), isError: true });
         return undefined;
       }
       if (s === trace.extract) {
         const data = parseToolJson(out.text);
-        if (data === undefined || validate(data) !== null || isEmpty(data)) return undefined;
+        const problem = data === undefined ? 'no JSON returned' : (validate(data) ?? (isEmpty(data) ? 'empty result' : null));
+        if (problem) {
+          emit({ type: 'status', message: `Replay result rejected: ${problem}` });
+          return undefined;
+        }
         return data;
       }
     }
@@ -286,7 +307,7 @@ function mcpHints(): string[] {
   ];
 }
 
-export function systemPrompt(schema: unknown, hasCreds: boolean, backend: BackendName = 'mcp-curated', canReplay = false): string {
+export function systemPrompt(schema: unknown, hasCreds: boolean, backend: BackendName = 'mcp-curated', canReplay = false, checks?: Check[]): string {
   return [
     'You are an RPA (robotic process automation) agent that controls a real web browser through tools.',
     'Your job: navigate the website, perform any steps needed, and extract data that matches the required output schema.',
@@ -303,6 +324,7 @@ export function systemPrompt(schema: unknown, hasCreds: boolean, backend: Backen
     hasCreds
       ? `\nSign-in: when you need to log in, type the literal placeholders ${PLACEHOLDERS.username} and ${PLACEHOLDERS.password} into the fields. They are replaced with the real credentials automatically. Never ask for the real values.`
       : '',
+    checks?.length ? `\nThe result must also pass these checks (include the values that prove them, e.g. the filters you applied):\n${JSON.stringify(checks)}` : '',
     '',
     'Required output JSON Schema:',
     JSON.stringify(schema, null, 2),

@@ -279,7 +279,7 @@ async function replayRun(name: BackendName, url: string, ep: Episode): Promise<R
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'rpa-replay-'));
   process.env.RPA_CACHE_DIR = dir;
   const schema = toJsonSchema(SCHEMA_EXAMPLE);
-  const trace = buildTrace({ key: traceKey(name, url, INSTRUCTIONS, schema), backend: name, url }, ep.calls, EXPECTED);
+  const trace = buildTrace({ key: traceKey(name, url, INSTRUCTIONS, { schema, checks: [] }), backend: name, url }, ep.calls, EXPECTED);
   if (!trace) throw new Error(`no replayable trace for ${name}`);
   await saveTrace(trace);
   // No API key: if the agent tried to call the LLM it would throw.

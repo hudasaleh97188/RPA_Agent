@@ -13,9 +13,25 @@ import crypto from 'node:crypto';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 
+/**
+ * How to find the element again on replay. Element refs (e12, @e12) are renumbered whenever the page changes,
+ * so the step stores the element's role and accessible name, and replay looks the ref up fresh before acting.
+ */
+export interface Locator {
+  /** The tool argument that holds the ref: "ref" (agent-browser) or "target" (Playwright MCP). */
+  arg: string;
+  /** "@" for agent-browser refs, "" for Playwright MCP. */
+  prefix: string;
+  role: string;
+  name: string;
+  /** Position among elements with the same role and name, or -1 when it must be unique. */
+  nth: number;
+}
+
 export interface TraceStep {
   name: string;
   args: Record<string, unknown>;
+  locator?: Locator;
 }
 
 export interface Trace {
@@ -72,12 +88,60 @@ export function buildTrace(
     const c = calls[i];
     if (!EVAL_TOOLS.has(c.name) || c.isError) continue;
     if (canonical(parseToolJson(c.output)) !== want) continue;
-    const steps = calls
-      .slice(0, i)
-      .filter((s) => !s.isError && !READ_ONLY.has(s.name) && !EVAL_TOOLS.has(s.name))
-      .map(({ name, args }) => ({ name, args }));
+    const steps: TraceStep[] = [];
+    for (let j = 0; j < i; j++) {
+      const s = calls[j];
+      if (s.isError || READ_ONLY.has(s.name) || EVAL_TOOLS.has(s.name)) continue;
+      const refArg = REF_ARGS.find((k) => typeof s.args[k] === 'string' && REF_RE.test(s.args[k] as string));
+      if (!refArg) {
+        steps.push({ name: s.name, args: s.args });
+        continue;
+      }
+      const locator = locate(refArg, s.args[refArg] as string, calls.slice(0, j).map((x) => x.output));
+      // An action whose element cannot be described is not safe to replay: do not record this run.
+      if (!locator) return null;
+      steps.push({ name: s.name, args: s.args, locator });
+    }
     return { ...meta, createdAt: new Date().toISOString(), steps, extract: { name: c.name, args: c.args } };
   }
+  return null;
+}
+
+const REF_ARGS = ['ref', 'target'];
+const REF_RE = /^@?(?:f\d+)?e\d+$/;
+/** One accessibility-snapshot line: "- button "Apply" [ref=e12]" (Playwright MCP and agent-browser), "+ - ..." in deltas. */
+const LINE_RE = /^[+ ]?\s*-\s+([A-Za-z]+)(?:\s+"((?:[^"\\]|\\.)*)")?[^\n]*?\bref=((?:f\d+)?e\d+)\b/gm;
+
+interface SnapshotEl {
+  role: string;
+  name: string;
+  ref: string;
+}
+
+function parseSnapshot(text: string): SnapshotEl[] {
+  return [...text.matchAll(LINE_RE)].map((m) => ({ role: m[1], name: m[2] ?? '', ref: m[3] }));
+}
+
+/** Finds the element behind a ref in the most recent output that listed it. */
+function locate(arg: string, value: string, outputs: string[]): Locator | null {
+  const prefix = value.startsWith('@') ? '@' : '';
+  const id = value.slice(prefix.length);
+  for (let k = outputs.length - 1; k >= 0; k--) {
+    const els = parseSnapshot(outputs[k]);
+    const el = els.find((e) => e.ref === id);
+    if (!el) continue;
+    const same = els.filter((e) => e.role === el.role && e.name === el.name);
+    const isDelta = /^\s*(?:✓[^\n]*\n)?delta /m.test(outputs[k]);
+    return { arg, prefix, role: el.role, name: el.name, nth: same.length === 1 || isDelta ? -1 : same.indexOf(el) };
+  }
+  return null;
+}
+
+/** Looks the element up again in a fresh snapshot. Returns its current ref, or null when it is gone or ambiguous. */
+export function resolveLocator(snapshot: string, loc: Locator): string | null {
+  const same = parseSnapshot(snapshot).filter((e) => e.role === loc.role && e.name === loc.name);
+  if (same.length === 1) return same[0].ref;
+  if (same.length > 1 && loc.nth >= 0 && loc.nth < same.length) return same[loc.nth].ref;
   return null;
 }
 

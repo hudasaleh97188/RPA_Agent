@@ -8,7 +8,8 @@
     "start": "tsx --env-file-if-exists=../.env src/index.ts",
     "cli": "tsx --env-file-if-exists=../.env src/cli.ts",
     "typecheck": "tsc --noEmit",
-    "bench": "tsx bench/tokens.ts"
+    "bench": "tsx bench/tokens.ts",
+    "replay-check": "tsx bench/replay-check.ts"
   },
   "dependencies": {
     "@modelcontextprotocol/sdk": "^1.30.1",

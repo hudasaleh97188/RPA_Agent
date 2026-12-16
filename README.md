@@ -87,7 +87,7 @@ Results on 16 Dec 2026 (`@playwright/mcp` 0.0.87, `agent-browser` 0.45.1, Stageh
 | `mcp-curated` (eval, enables replay) | 5 | 2,384 | 5,077 | 44,503 | -18% |
 | `mcp-curated`, reading the snapshot | 4 | 2,384 | 5,077 | 33,644 | -38% |
 | `mcp-minimal` | 4 | 831 | 5,077 | 27,432 | -50% |
-| **`agent-browser`** | 5 | 646 | 3,155 | **19,920** | **-64%** |
+| **`agent-browser`** | 5 | 667 | 3,155 | **20,025** | **-63%** |
 | `stagehand`, 1st run | 5 | 460 | 1,272 | 24,924 (17,307 inside Stagehand) | -54% |
 | `stagehand`, 2nd run (action cache) | 5 | 460 | 1,272 | 15,594 (7,977 inside Stagehand) | -71% |
 | **replay**, any run after the first | 0 | 0 | 0 | **0** | **-100%** |
@@ -111,6 +111,20 @@ When another option is the better choice:
 - **Screenshots**: none of these send images. This agent already runs Playwright MCP with `--image-responses omit`.
 
 Caveats: one page and one task, scripted model choices, and `o200k_base` counts, which differ a little from other models' tokenizers. Real sites are usually bigger than the test page, which widens the gap between snapshot-heavy and compact backends. Use the token totals the agent now reports to check this on your own sources.
+
+### Logins, accuracy and replay safety
+
+`npm run replay-check -w server` tests a login → filter → extract job (`server/bench/site/portal.html`) on `agent-browser` and `mcp-curated`, with no API key. Latest results: `server/bench/results/replay-check.md`.
+
+- **Credentials.** The model only ever types `{{USERNAME}}` / `{{PASSWORD}}`. With Playwright MCP, the real values go to the browser over the MCP stdio pipe. With agent-browser, the field is focused and its value set by a script sent on **stdin**, so the password never appears in a command line (the test checks all ~130 agent-browser commands) and is never written to disk. The script refuses to fill unless the page is on the login origin (`loginUrl`, else the start URL), so a redirect to another site cannot receive the password. Values are set with the native setter plus `input`/`change` events, which React, Angular and Vue forms pick up. Traces store placeholders only.
+- **Replay finds elements by role and name, not by position.** Refs like `e12` are renumbered whenever a page changes. Replaying a recorded ref after the site inserted a *Reset* button would have clicked *Reset* instead of *Apply filter* (the test shows this). Each recorded action now stores the element's role and accessible name (`button "Apply filter"`) and looks up its current ref before acting. If the element is gone or ambiguous, replay stops and the LLM takes over.
+- **Result checks.** The JSON Schema only checks the shape of the data. `checks` also checks the content, e.g. that the filters actually applied are the ones asked for:
+  ```bash
+  npm run cli -w server -- <url> '<schema>' "instructions" --backend agent-browser \
+    --checks '[{"path":"filters.region","equals":"GCC"},{"path":"rows","minCount":1}]'
+  ```
+  The model is told to return the values that prove each check. A failed check goes back to the model like a schema error, and makes a replay fall back to the LLM. Put the applied filters in your output schema so they can be checked.
+- **Not covered:** one-time codes, MFA and CAPTCHAs need a person. Replay compares role and name, not wording changes that keep the same label; keep `checks` on anything that matters.
 
 ### Using the backends
 

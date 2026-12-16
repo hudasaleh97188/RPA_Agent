@@ -1,5 +1,5 @@
 {
-  "date": "2026-12-16T14:14:16.303Z",
+  "date": "2026-12-16T14:58:30.022Z",
   "tokenizer": "o200k_base",
   "results": [
     {
@@ -62,13 +62,13 @@
       "approach": "agent-browser",
       "llmTurns": 5,
       "tools": 9,
-      "toolSchemaTokensPerTurn": 646,
+      "toolSchemaTokensPerTurn": 667,
       "biggestObservationTokens": 3155,
-      "agentPromptTokens": 18479,
+      "agentPromptTokens": 18584,
       "agentCompletionTokens": 1441,
       "innerLlmTokens": 0,
-      "totalTokens": 19920,
-      "vsMcpFull": "64% less",
+      "totalTokens": 20025,
+      "vsMcpFull": "63% less",
       "correctData": true,
       "note": "interactive-only snapshot, deltas after clicks, one eval"
     },

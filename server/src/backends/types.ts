@@ -25,7 +25,7 @@ export interface BrowserBackend {
   /** Only backends with their own LLM (Stagehand) report this. */
   innerUsage?(): Promise<InnerUsage>;
   /** Backends that inject credentials themselves (Stagehand variables). Others get placeholders swapped by the agent. */
-  setSecrets?(creds: { username?: string; password?: string }): void;
+  setSecrets?(creds: { username?: string; password?: string; loginUrl?: string }, startUrl: string): void;
 }
 
 export const BACKENDS = ['mcp-full', 'mcp-curated', 'mcp-minimal', 'agent-browser', 'stagehand'] as const;

@@ -1,6 +1,6 @@
 /**
  * Run the agent from the terminal:
- *   npm run cli -w server -- <url> '<schema-or-example-json>' ["instructions"] [--backend agent-browser] [--no-replay]
+ *   npm run cli -w server -- <url> '<schema-or-example-json>' ["instructions"] [--backend agent-browser] [--no-replay] [--checks '[{"path":"filters.region","equals":"GCC"}]']
  * Backends: mcp-full | mcp-curated | mcp-minimal | agent-browser | stagehand
  */
 import { runAgent, resolveBackend } from './agent.js';
@@ -12,11 +12,12 @@ const flag = (name: string) => {
   return i >= 0 ? argv.splice(i, 2)[1] : undefined;
 };
 const backendArg = flag('--backend');
+const checksArg = flag('--checks');
 const noReplay = argv.includes('--no-replay') && Boolean(argv.splice(argv.indexOf('--no-replay'), 1));
 const [url, schema, instructions] = argv;
 
 if (!url || !schema || (backendArg && !(BACKENDS as readonly string[]).includes(backendArg))) {
-  console.error(`Usage: npm run cli -w server -- <url> '<schema-or-example-json>' ["instructions"] [--backend ${BACKENDS.join('|')}] [--no-replay]`);
+  console.error(`Usage: npm run cli -w server -- <url> '<schema-or-example-json>' ["instructions"] [--backend ${BACKENDS.join('|')}] [--no-replay] [--checks '<json>']`);
   process.exit(1);
 }
 
@@ -27,6 +28,7 @@ runAgent(
     instructions,
     backend: resolveBackend(backendArg),
     replay: noReplay ? false : undefined,
+    checks: checksArg ? JSON.parse(checksArg) : undefined,
     credentials: { username: process.env.RPA_USERNAME, password: process.env.RPA_PASSWORD },
   },
   (e) => {
