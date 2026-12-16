@@ -16,9 +16,17 @@ export interface ToolDef {
   function: { name: string; description: string; parameters: Record<string, unknown> };
 }
 
+export interface Usage {
+  promptTokens: number;
+  completionTokens: number;
+  /** USD, when the provider reports it (OpenRouter does). */
+  cost?: number;
+}
+
 export interface ChatResult {
   message: { content: string | null; tool_calls?: ToolCall[] };
   model: string;
+  usage: Usage;
 }
 
 const ENDPOINT = `${process.env.OPENROUTER_BASE_URL || 'https://openrouter.ai/api/v1'}/chat/completions`;
@@ -78,7 +86,12 @@ export async function chat(opts: {
       lastError = new Error(`OpenRouter returned no choices: ${text.slice(0, 300)}`);
       continue;
     }
-    return { message, model: json.model ?? opts.model };
+    const u = json.usage ?? {};
+    return {
+      message,
+      model: json.model ?? opts.model,
+      usage: { promptTokens: u.prompt_tokens ?? 0, completionTokens: u.completion_tokens ?? 0, cost: u.cost },
+    };
   }
   throw lastError ?? new Error('OpenRouter request failed');
 }

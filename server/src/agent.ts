@@ -1,5 +1,7 @@
-import { BrowserSession } from './browser.js';
+import { createBackend, isBackendName, type BackendName, type BrowserBackend, type BrowserTool } from './backends/index.js';
 import { chat, type ChatMessage, type ToolDef } from './llm.js';
+import { runChecks, type Check } from './checks.js';
+import { buildTrace, deleteTrace, loadTrace, parseToolJson, resolveLocator, saveTrace, traceKey, type Trace, type TraceStep } from './replay.js';
 import { makeValidator, toJsonSchema } from './schema.js';
 
 export interface RunInput {
@@ -10,6 +12,25 @@ export interface RunInput {
   credentials?: { username?: string; password?: string; loginUrl?: string };
   model?: string;
   maxSteps?: number;
+  /** Browser backend. Default: BROWSER_BACKEND env, else mcp-curated. */
+  backend?: BackendName;
+  /** Replay a recorded run with no LLM when possible. Default: on, unless RPA_REPLAY=off. */
+  replay?: boolean;
+  /** Business checks on the result (e.g. applied filter values), enforced on LLM runs and replays. */
+  checks?: Check[];
+}
+
+export interface RunUsage {
+  backend: BackendName;
+  replayed: boolean;
+  llmCalls: number;
+  promptTokens: number;
+  completionTokens: number;
+  /** Tokens spent by the backend's own LLM (Stagehand). */
+  innerPromptTokens: number;
+  innerCompletionTokens: number;
+  totalTokens: number;
+  cost?: number;
 }
 
 export type AgentEvent =
@@ -17,57 +38,77 @@ export type AgentEvent =
   | { type: 'thought'; text: string }
   | { type: 'tool_call'; step: number; name: string; args: unknown }
   | { type: 'tool_result'; step: number; name: string; text: string; isError: boolean }
-  | { type: 'result'; data: unknown; model: string; steps: number }
+  | { type: 'usage'; step: number; promptTokens: number; completionTokens: number }
+  | { type: 'result'; data: unknown; model: string; steps: number; usage: RunUsage }
   | { type: 'error'; message: string };
 
-const SUBMIT = 'submit_result';
-const GIVE_UP = 'give_up';
+export const SUBMIT = 'submit_result';
+export const GIVE_UP = 'give_up';
 const MAX_TOOL_CHARS = 30_000;
 const KEEP_FULL_RESULTS = 2;
 const PLACEHOLDERS = { username: '{{USERNAME}}', password: '{{PASSWORD}}' } as const;
+const EVAL_TOOLS = new Set(['browser_evaluate', 'browser_eval']);
+
+export function resolveBackend(name?: unknown): BackendName {
+  if (isBackendName(name)) return name;
+  if (isBackendName(process.env.BROWSER_BACKEND)) return process.env.BROWSER_BACKEND;
+  return 'mcp-curated';
+}
 
 export async function runAgent(input: RunInput, emit: (e: AgentEvent) => void, signal?: AbortSignal): Promise<unknown> {
   const schema = toJsonSchema(input.outputSchema);
-  const validate = makeValidator(schema);
+  const validateSchema = makeValidator(schema);
+  const validate = (d: unknown) => validateSchema(d) ?? runChecks(d, input.checks);
   const model = input.model?.trim() || process.env.OPENROUTER_MODEL || 'openrouter/free';
   const maxSteps = input.maxSteps || Number(process.env.MAX_STEPS) || 40;
+  const backendName = resolveBackend(input.backend);
   const creds = input.credentials ?? {};
   const secrets: Array<[string, string]> = [];
   if (creds.username) secrets.push([creds.username, PLACEHOLDERS.username]);
   if (creds.password) secrets.push([creds.password, PLACEHOLDERS.password]);
 
-  const browser = new BrowserSession();
-  emit({ type: 'status', message: 'Starting browser (Playwright MCP)…' });
+  const usage: RunUsage = {
+    backend: backendName,
+    replayed: false,
+    llmCalls: 0,
+    promptTokens: 0,
+    completionTokens: 0,
+    innerPromptTokens: 0,
+    innerCompletionTokens: 0,
+    totalTokens: 0,
+  };
+
+  // 1. Replay a recorded run with no LLM at all.
+  const replayOn = (input.replay ?? process.env.RPA_REPLAY !== 'off') && backendName !== 'stagehand';
+  const key = traceKey(backendName, input.url, input.instructions, { schema, checks: input.checks ?? [] });
+  if (replayOn) {
+    const trace = await loadTrace(key);
+    if (trace) {
+      emit({ type: 'status', message: `Replaying ${trace.steps.length + 1} recorded steps with no LLM…` });
+      const data = await replay(trace, backendName, creds, validate, secrets, emit);
+      if (data !== undefined) {
+        usage.replayed = true;
+        emit({ type: 'result', data, model: 'none (replay)', steps: 0, usage });
+        return data;
+      }
+      emit({ type: 'status', message: 'Replay failed (the page probably changed). Running the LLM and re-recording…' });
+      await deleteTrace(key);
+    }
+  }
+
+  // 2. Normal LLM-driven run.
+  const browser = createBackend(backendName);
+  browser.setSecrets?.(creds, input.url);
+  emit({ type: 'status', message: `Starting browser (${backendName})…` });
   try {
     const browserTools = await browser.start();
-    const tools: ToolDef[] = [
-      ...browserTools.map((t) => ({
-        type: 'function' as const,
-        function: { name: t.name, description: t.description, parameters: t.inputSchema },
-      })),
-      {
-        type: 'function',
-        function: {
-          name: SUBMIT,
-          description:
-            'Submit the final extracted data. Call this exactly once, when you have everything. `result` MUST match the required output schema.',
-          parameters: { type: 'object', properties: { result: schema }, required: ['result'] },
-        },
-      },
-      {
-        type: 'function',
-        function: {
-          name: GIVE_UP,
-          description: 'Stop because the task is impossible (e.g. login rejected, page unavailable, data does not exist).',
-          parameters: { type: 'object', properties: { reason: { type: 'string' } }, required: ['reason'] },
-        },
-      },
-    ];
-
+    const tools = buildTools(browserTools, schema);
+    const canReplay = replayOn && browserTools.some((t) => EVAL_TOOLS.has(t.name));
     const messages: ChatMessage[] = [
-      { role: 'system', content: systemPrompt(schema, Boolean(creds.username || creds.password)) },
+      { role: 'system', content: systemPrompt(schema, Boolean(creds.username || creds.password), backendName, canReplay, input.checks) },
       { role: 'user', content: userPrompt(input) },
     ];
+    const calls: Array<TraceStep & { output: string; isError: boolean }> = [];
 
     let usedModel = model;
     let nudges = 0;
@@ -76,18 +117,23 @@ export async function runAgent(input: RunInput, emit: (e: AgentEvent) => void, s
       if (signal?.aborted) throw new Error('Run cancelled');
       emit({ type: 'status', message: `Step ${step}/${maxSteps}: thinking…` });
       compactHistory(messages);
-      const { message, model: served } = await chat({ model, messages, tools, signal });
+      const { message, model: served, usage: u } = await chat({ model, messages, tools, signal });
       usedModel = served;
+      usage.llmCalls++;
+      usage.promptTokens += u.promptTokens;
+      usage.completionTokens += u.completionTokens;
+      if (u.cost !== undefined) usage.cost = (usage.cost ?? 0) + u.cost;
+      emit({ type: 'usage', step, promptTokens: u.promptTokens, completionTokens: u.completionTokens });
+
       messages.push({ role: 'assistant', content: message.content ?? null, tool_calls: message.tool_calls });
       if (message.content?.trim()) emit({ type: 'thought', text: redact(message.content, secrets) });
 
-      const calls = message.tool_calls ?? [];
-      if (calls.length === 0) {
+      const toolCalls = message.tool_calls ?? [];
+      if (toolCalls.length === 0) {
         // Some models answer in plain text instead of calling submit_result; accept it if it is valid JSON for the schema.
         const parsed = extractJson(message.content ?? '');
         if (parsed !== undefined && validate(parsed) === null) {
-          emit({ type: 'result', data: parsed, model: usedModel, steps: step });
-          return parsed;
+          return await finish(parsed, step);
         }
         if (++nudges > 3) throw new Error('The model stopped calling tools. Try again or pick a different model.');
         messages.push({
@@ -99,7 +145,7 @@ export async function runAgent(input: RunInput, emit: (e: AgentEvent) => void, s
       nudges = 0;
 
       let final: { data: unknown } | undefined;
-      for (const call of calls) {
+      for (const call of toolCalls) {
         const name = call.function.name;
         let args: Record<string, unknown>;
         try {
@@ -115,7 +161,7 @@ export async function runAgent(input: RunInput, emit: (e: AgentEvent) => void, s
           if (typeof data === 'string') data = extractJson(data) ?? data;
           const errors = validate(data);
           if (errors) {
-            const text = `Result does not match the schema:\n${errors}\nFix it and call ${SUBMIT} again.`;
+            const text = `Result does not match the schema or the checks:\n${errors}\nFix it and call ${SUBMIT} again.`;
             emit({ type: 'tool_result', step, name, text, isError: true });
             messages.push({ role: 'tool', tool_call_id: call.id, content: text });
           } else {
@@ -128,46 +174,166 @@ export async function runAgent(input: RunInput, emit: (e: AgentEvent) => void, s
           throw new Error(`Agent gave up: ${String(args.reason ?? 'no reason given')}`);
         }
 
-        const { text, isError } = await browser.call(name, substituteSecrets(args, creds));
-        const safe = truncate(redact(text, secrets));
-        emit({ type: 'tool_result', step, name, text: safe, isError });
+        const out = await browser.call(name, browser.setSecrets ? args : substituteSecrets(args, creds));
+        const clean = redact(out.text, secrets);
+        calls.push({ name, args, output: clean, isError: out.isError });
+        const safe = truncate(clean);
+        emit({ type: 'tool_result', step, name, text: safe, isError: out.isError });
         messages.push({ role: 'tool', tool_call_id: call.id, content: safe });
       }
 
-      if (final) {
-        emit({ type: 'result', data: final.data, model: usedModel, steps: step });
-        return final.data;
-      }
+      if (final) return await finish(final.data, step);
     }
     throw new Error(`Reached the step limit (${maxSteps}) without a result.`);
+
+    async function finish(data: unknown, steps: number): Promise<unknown> {
+      const inner = await browser.innerUsage?.();
+      if (inner) {
+        usage.innerPromptTokens = inner.promptTokens;
+        usage.innerCompletionTokens = inner.completionTokens;
+      }
+      usage.totalTokens = usage.promptTokens + usage.completionTokens + usage.innerPromptTokens + usage.innerCompletionTokens;
+      if (canReplay) {
+        const trace = buildTrace({ key, backend: backendName, url: input.url }, calls, data);
+        if (trace) {
+          await saveTrace(trace);
+          emit({ type: 'status', message: 'Recorded this run: the next identical run replays with no LLM.' });
+        }
+      }
+      emit({ type: 'result', data, model: usedModel, steps, usage });
+      return data;
+    }
   } finally {
     await browser.close();
   }
 }
 
-function systemPrompt(schema: unknown, hasCreds: boolean): string {
+async function replay(
+  trace: Trace,
+  backendName: BackendName,
+  creds: NonNullable<RunInput['credentials']>,
+  validate: (d: unknown) => string | null,
+  secrets: Array<[string, string]>,
+  emit: (e: AgentEvent) => void,
+): Promise<unknown> {
+  const browser: BrowserBackend = createBackend(backendName);
+  browser.setSecrets?.(creds, trace.url);
+  try {
+    await browser.start();
+    for (const s of [...trace.steps, trace.extract]) {
+      let args = s.args;
+      if (s.locator) {
+        // Find the element again by role + name: refs are renumbered when the page changes,
+        // and a stale ref could silently click the wrong button or filter.
+        const snap = await browser.call('browser_snapshot', {});
+        const ref = snap.isError ? null : resolveLocator(snap.text, s.locator);
+        if (!ref) {
+          emit({ type: 'status', message: `Replay stopped: ${s.locator.role} "${s.locator.name}" is no longer on the page.` });
+          return undefined;
+        }
+        args = { ...args, [s.locator.arg]: `${s.locator.prefix}${ref}` };
+      }
+      emit({ type: 'tool_call', step: 0, name: s.name, args });
+      const out = await browser.call(s.name, browser.setSecrets ? args : substituteSecrets(args, creds));
+      if (out.isError) {
+        emit({ type: 'tool_result', step: 0, name: s.name, text: truncate(redact(out.text, secrets)), isError: true });
+        return undefined;
+      }
+      if (s === trace.extract) {
+        const data = parseToolJson(out.text);
+        const problem = data === undefined ? 'no JSON returned' : (validate(data) ?? (isEmpty(data) ? 'empty result' : null));
+        if (problem) {
+          emit({ type: 'status', message: `Replay result rejected: ${problem}` });
+          return undefined;
+        }
+        return data;
+      }
+    }
+    return undefined;
+  } catch {
+    return undefined;
+  } finally {
+    await browser.close();
+  }
+}
+
+/** Browser tools plus submit_result (parameters = the user's schema) and give_up. */
+export function buildTools(browserTools: BrowserTool[], schema: unknown): ToolDef[] {
+  return [
+    ...browserTools.map((t) => ({
+      type: 'function' as const,
+      function: { name: t.name, description: t.description, parameters: t.inputSchema },
+    })),
+    {
+      type: 'function',
+      function: {
+        name: SUBMIT,
+        description:
+          'Submit the final extracted data. Call this exactly once, when you have everything. `result` MUST match the required output schema.',
+        parameters: { type: 'object', properties: { result: schema }, required: ['result'] },
+      },
+    },
+    {
+      type: 'function',
+      function: {
+        name: GIVE_UP,
+        description: 'Stop because the task is impossible (e.g. login rejected, page unavailable, data does not exist).',
+        parameters: { type: 'object', properties: { reason: { type: 'string' } }, required: ['reason'] },
+      },
+    },
+  ];
+}
+
+const BACKEND_HINTS: Record<BackendName, string[]> = {
+  'mcp-full': mcpHints(),
+  'mcp-curated': mcpHints(),
+  'mcp-minimal': mcpHints(),
+  'agent-browser': [
+    '- Start with browser_navigate. Results list interactive elements with refs like [ref=e12]; pass them as "@e12".',
+    '- After a click or fill you get only what changed. Call browser_snapshot for the full list of interactive elements.',
+    '- Page text and tables are not in the default snapshot. Read them with browser_snapshot {selector} or, better, browser_eval.',
+  ],
+  stagehand: [
+    '- Start with browser_navigate. Then describe each action in plain words with browser_act (one action per call).',
+    '- Use browser_extract to read data from the page, and browser_observe when you are unsure what is clickable.',
+  ],
+};
+
+function mcpHints(): string[] {
+  return [
+    '- Start by navigating to the start URL with browser_navigate. Tool results include an accessibility snapshot of the page.',
+    '- Elements in snapshots have refs like [ref=e12]. Use that ref (e.g. "e12") to target elements in click/type/select tools, as described in each tool\'s parameters.',
+    '- Call browser_snapshot whenever you need a fresh view of the page. Use browser_find, if available, to search large pages for text.',
+  ];
+}
+
+export function systemPrompt(schema: unknown, hasCreds: boolean, backend: BackendName = 'mcp-curated', canReplay = false, checks?: Check[]): string {
   return [
     'You are an RPA (robotic process automation) agent that controls a real web browser through tools.',
     'Your job: navigate the website, perform any steps needed, and extract data that matches the required output schema.',
     '',
     'How to work:',
-    '- Start by navigating to the start URL with browser_navigate. Tool results include an accessibility snapshot of the page.',
-    '- Elements in snapshots have refs like [ref=e12]. Use that ref (e.g. "e12") to target elements in click/type/select tools, as described in each tool\'s parameters.',
-    '- Call browser_snapshot whenever you need a fresh view of the page. Use browser_find to search large pages for text.',
+    ...BACKEND_HINTS[backend],
     '- Close cookie banners or popups if they block you. Paginate or scroll if the data requires it.',
     '- Only extract data you actually saw on the page. Never invent values; use null or empty values when the schema allows it.',
+    canReplay
+      ? '- For tables and lists, extract with ONE JavaScript eval call that returns JSON exactly matching the schema, then submit that same JSON unchanged. This lets the next run replay without an LLM.'
+      : '',
     `- When done, call ${SUBMIT} with { "result": <data> }. If the task is impossible, call ${GIVE_UP}.`,
     '- Be efficient: do not repeat identical actions.',
     hasCreds
       ? `\nSign-in: when you need to log in, type the literal placeholders ${PLACEHOLDERS.username} and ${PLACEHOLDERS.password} into the fields. They are replaced with the real credentials automatically. Never ask for the real values.`
       : '',
+    checks?.length ? `\nThe result must also pass these checks (include the values that prove them, e.g. the filters you applied):\n${JSON.stringify(checks)}` : '',
     '',
     'Required output JSON Schema:',
     JSON.stringify(schema, null, 2),
-  ].join('\n');
+  ]
+    .filter((l) => l !== '')
+    .join('\n');
 }
 
-function userPrompt(input: RunInput): string {
+export function userPrompt(input: RunInput): string {
   const parts = [`Start URL: ${input.url}`];
   const creds = input.credentials;
   if (creds?.username || creds?.password) {
@@ -203,12 +369,12 @@ function redactDeep(value: unknown, secrets: Array<[string, string]>): unknown {
   return JSON.parse(redact(JSON.stringify(value), secrets));
 }
 
-function truncate(text: string): string {
+export function truncate(text: string): string {
   return text.length > MAX_TOOL_CHARS ? `${text.slice(0, MAX_TOOL_CHARS)}\n… [truncated ${text.length - MAX_TOOL_CHARS} chars; use browser_find to search the page]` : text;
 }
 
 /** Page snapshots are large; shrink all but the most recent tool results so free models with small context windows cope. */
-function compactHistory(messages: ChatMessage[]): void {
+export function compactHistory(messages: ChatMessage[]): void {
   const toolIdx = messages.flatMap((m, i) => (m.role === 'tool' ? [i] : []));
   for (const i of toolIdx.slice(0, -KEEP_FULL_RESULTS)) {
     const m = messages[i] as Extract<ChatMessage, { role: 'tool' }>;
@@ -216,6 +382,17 @@ function compactHistory(messages: ChatMessage[]): void {
       m.content = `${m.content.slice(0, 600)}\n… [older page state removed; call browser_snapshot for the current page]`;
     }
   }
+}
+
+/** An empty result usually means a replay hit a changed page; treat it as a failure rather than "no data". */
+function isEmpty(data: unknown): boolean {
+  if (data === null || data === undefined) return true;
+  if (Array.isArray(data)) return data.length === 0;
+  if (typeof data === 'object') {
+    const vals = Object.values(data as object);
+    return vals.length === 0 || vals.every((v) => v === null || (Array.isArray(v) && v.length === 0));
+  }
+  return false;
 }
 
 function extractJson(text: string): unknown {
