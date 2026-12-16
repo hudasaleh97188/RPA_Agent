@@ -61,6 +61,22 @@ React UI ──POST /api/run──▶ Express server ──▶ agent loop ──
 
 The model is only told about `{{USERNAME}}` and `{{PASSWORD}}` placeholders. It types those, and the server swaps in the real values just before the call reaches the browser. The real values are also redacted from every page snapshot before it goes back to the model or the UI.
 
+## Operations console (production platform, phase 1)
+
+A console for people who design, approve, schedule and watch RPAs. Pages: Overview, RPA detail, Run detail, Approvals (with a two-person rule), Audit log (hash-chained), Platform, and a preview of the Designer. The page designs are in the design canvas; the full plan is the "RPA Agent Platform — production plan" doc.
+
+```bash
+# PostgreSQL 16 with a database named rpa (see DATABASE_URL in .env.example)
+npm run dev            # console at http://localhost:5173, API on :8787
+npm test -w server     # needs a second database, rpa_test, on the same server
+```
+
+On first start in development the server creates the tables and loads sample data (`SEED_SAMPLE_DATA=false` to skip). The earlier single-run tool is still at `/playground.html`.
+
+What is real in this phase: versions and approvals (a version's Builder can never approve it; a reason is always recorded), health status per RPA computed from its runs, and an append-only audit table. The database rejects UPDATE, DELETE and TRUNCATE on it, every record stores `sha256(previous hash + record)`, and `GET /api/audit/verify` re-computes the whole chain.
+
+What is not built yet, and the console says so rather than faking it: the scheduler and workers that create runs (phase 2), the live Designer walk-through (phase 3), backups, disk and queue metrics (phase 4), and real sign-in with Entra ID and the egress proxy (phase 5). Until then sign-in is a development user switcher, which is not secure and refuses to run in production unless `AUTH_MODE=dev` is set on purpose. The existing `/api/run` now needs a Builder or Admin for the same reason.
+
 ## Saving tokens: browser backends and replay
 
 The agent can drive the browser five ways (`BROWSER_BACKEND`, `--backend`, or **Advanced → Browser backend** in the UI), and it can replay a recorded run with no LLM at all. Every run now reports its token use (per LLM call in the activity log, and a total next to the result).
@@ -146,6 +162,7 @@ It is free, maintained by Microsoft and built for LLMs, it works from accessibil
 
 | Variable | Default | Description |
 | --- | --- | --- |
+| `DATABASE_URL` | `postgres://rpa:rpa@localhost:5432/rpa` | PostgreSQL for the console |
 | `OPENROUTER_API_KEY` | — | Required. Get a free key at https://openrouter.ai/keys |
 | `OPENROUTER_MODEL` | `openrouter/free` | Any OpenRouter model id. Can also be overridden per run in the UI. |
 | `PORT` | `8787` | API server port |

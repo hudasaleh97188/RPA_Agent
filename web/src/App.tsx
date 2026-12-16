@@ -163,7 +163,8 @@ export default function App() {
     try {
       const res = await fetch('/api/run', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        // Development sign-in: the console stores the chosen user. Replaced by OIDC in phase 5.
+        headers: { 'Content-Type': 'application/json', 'x-user-id': localStorage.getItem('rpa-user') ?? '' },
         signal: controller.signal,
         body: JSON.stringify({
           url: form.url,

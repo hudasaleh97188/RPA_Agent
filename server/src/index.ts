@@ -4,6 +4,14 @@ import { fileURLToPath } from 'node:url';
 import express from 'express';
 import { resolveBackend, runAgent, type AgentEvent, type RunInput } from './agent.js';
 import { BACKENDS } from './backends/index.js';
+import { createApi } from './api/routes.js';
+import { authenticate, requireRole } from './api/auth.js';
+import { createPool, migrate } from './db/index.js';
+import { seed } from './seed.js';
+
+const pool = createPool();
+await migrate(pool);
+if (process.env.SEED_SAMPLE_DATA !== 'false' && process.env.NODE_ENV !== 'production') await seed(pool);
 
 const app = express();
 app.use(express.json({ limit: '1mb' }));
@@ -19,7 +27,7 @@ app.get('/api/health', (_req, res) => {
 });
 
 /** Runs the agent and streams progress as newline-delimited JSON events. */
-app.post('/api/run', async (req, res) => {
+app.post('/api/run', authenticate(pool), requireRole('builder', 'admin'), async (req, res) => {
   const input = req.body as RunInput;
   if (!input?.url || input.outputSchema === undefined) {
     res.status(400).json({ error: '`url` and `outputSchema` are required' });
@@ -44,6 +52,8 @@ app.post('/api/run', async (req, res) => {
     res.end();
   }
 });
+
+app.use('/api', createApi(pool));
 
 // Serve the built UI in production (`npm run build` then `npm start`).
 const webDist = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../web/dist');
