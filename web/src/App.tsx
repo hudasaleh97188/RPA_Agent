@@ -5,7 +5,24 @@ type AgentEvent =
   | { type: 'thought'; text: string }
   | { type: 'tool_call'; step: number; name: string; args: unknown }
   | { type: 'tool_result'; step: number; name: string; text: string; isError: boolean }
-  | { type: 'result'; data: unknown; model: string; steps: number }
+  | { type: 'usage'; step: number; promptTokens: number; completionTokens: number }
+  | {
+      type: 'result';
+      data: unknown;
+      model: string;
+      steps: number;
+      usage?: {
+        backend: string;
+        replayed: boolean;
+        llmCalls: number;
+        promptTokens: number;
+        completionTokens: number;
+        innerPromptTokens: number;
+        innerCompletionTokens: number;
+        totalTokens: number;
+        cost?: number;
+      };
+    }
   | { type: 'error'; message: string };
 
 interface FormState {
@@ -17,6 +34,7 @@ interface FormState {
   loginUrl: string;
   model: string;
   maxSteps: string;
+  backend: string;
 }
 
 const EXAMPLES: Record<string, Pick<FormState, 'url' | 'schema' | 'instructions'>> = {
@@ -64,6 +82,7 @@ const EMPTY: FormState = {
   loginUrl: '',
   model: '',
   maxSteps: '',
+  backend: '',
 };
 
 function loadForm(): FormState {
@@ -82,7 +101,7 @@ export default function App() {
   const [running, setRunning] = useState(false);
   const [result, setResult] = useState<Extract<AgentEvent, { type: 'result' }> | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [health, setHealth] = useState<{ hasApiKey: boolean; model: string } | null>(null);
+  const [health, setHealth] = useState<{ hasApiKey: boolean; model: string; backend: string; backends: string[] } | null>(null);
   const [copied, setCopied] = useState(false);
   const abortRef = useRef<AbortController | null>(null);
   const logRef = useRef<HTMLDivElement>(null);
@@ -107,7 +126,7 @@ export default function App() {
     logRef.current?.scrollTo({ top: logRef.current.scrollHeight });
   }, [events]);
 
-  const set = (k: keyof FormState) => (e: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement>) =>
+  const set = (k: keyof FormState) => (e: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement>) =>
     setForm((f) => ({ ...f, [k]: e.target.value }));
 
   const schemaError = (() => {
@@ -145,6 +164,7 @@ export default function App() {
               : undefined,
           model: form.model || undefined,
           maxSteps: form.maxSteps ? Number(form.maxSteps) : undefined,
+          backend: form.backend || undefined,
         }),
       });
       if (!res.ok || !res.body) throw new Error((await res.text()) || `HTTP ${res.status}`);
@@ -252,6 +272,18 @@ export default function App() {
                 <input type="number" min={1} max={200} value={form.maxSteps} onChange={set('maxSteps')} placeholder="40" />
               </label>
             </div>
+            <label>
+              Browser backend
+              <small>Changes how many tokens each run costs. See the README benchmark.</small>
+              <select value={form.backend} onChange={set('backend')}>
+                <option value="">Server default ({health?.backend ?? 'mcp-curated'})</option>
+                {(health?.backends ?? []).map((b) => (
+                  <option key={b} value={b}>
+                    {b}
+                  </option>
+                ))}
+              </select>
+            </label>
           </details>
 
           <div className="actions">
@@ -290,6 +322,17 @@ export default function App() {
               <>
                 <p className="meta">
                   {result.steps} steps · model: {result.model}
+                  {result.usage && (
+                    <>
+                      {' · '}
+                      {result.usage.backend} ·{' '}
+                      {result.usage.replayed
+                        ? 'replayed from cache, 0 LLM tokens'
+                        : `${result.usage.totalTokens.toLocaleString()} tokens (${result.usage.promptTokens.toLocaleString()} in / ${result.usage.completionTokens.toLocaleString()} out${
+                            result.usage.innerPromptTokens ? ` + ${(result.usage.innerPromptTokens + result.usage.innerCompletionTokens).toLocaleString()} in Stagehand` : ''
+                          })${result.usage.cost !== undefined ? ` · $${result.usage.cost.toFixed(4)}` : ''}`}
+                    </>
+                  )}
                 </p>
                 <pre className="mono json">{JSON.stringify(result.data, null, 2)}</pre>
               </>
@@ -332,6 +375,12 @@ function LogItem({ ev }: { ev: AgentEvent }) {
           </summary>
           <pre className="mono">{ev.text}</pre>
         </details>
+      );
+    case 'usage':
+      return (
+        <div className="log-item thought">
+          #{ev.step} tokens: {ev.promptTokens.toLocaleString()} in / {ev.completionTokens.toLocaleString()} out
+        </div>
       );
     case 'result':
       return <div className="log-item done">✅ Result accepted</div>;

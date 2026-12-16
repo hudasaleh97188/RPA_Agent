@@ -2,13 +2,20 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import express from 'express';
-import { runAgent, type AgentEvent, type RunInput } from './agent.js';
+import { resolveBackend, runAgent, type AgentEvent, type RunInput } from './agent.js';
+import { BACKENDS } from './backends/index.js';
 
 const app = express();
 app.use(express.json({ limit: '1mb' }));
 
 app.get('/api/health', (_req, res) => {
-  res.json({ ok: true, hasApiKey: Boolean(process.env.OPENROUTER_API_KEY), model: process.env.OPENROUTER_MODEL || 'openrouter/free' });
+  res.json({
+    ok: true,
+    hasApiKey: Boolean(process.env.OPENROUTER_API_KEY),
+    model: process.env.OPENROUTER_MODEL || 'openrouter/free',
+    backend: resolveBackend(),
+    backends: BACKENDS,
+  });
 });
 
 /** Runs the agent and streams progress as newline-delimited JSON events. */

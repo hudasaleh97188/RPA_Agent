@@ -51,8 +51,8 @@ React UI ──POST /api/run──▶ Express server ──▶ agent loop ──
                                    Playwright MCP (stdio child process) ──▶ Chromium
 ```
 
-1. Each run spawns its own isolated Playwright MCP server (`--isolated`, so no cookies or profile carry over between runs).
-2. The model gets a curated subset of the browser tools (`browser_navigate`, `browser_snapshot`, `browser_click`, `browser_type`, `browser_fill_form`, …) plus two of ours:
+1. Each run starts its own isolated browser session (no cookies or profile carry over between runs). If a recorded trace exists for the same job, it is replayed first with no LLM.
+2. The model gets the browser tools of the chosen backend (see [Saving tokens](#saving-tokens-browser-backends-and-replay)) plus two of ours:
    - `submit_result`, whose parameters are **your schema**. Results are validated with Ajv, and validation errors are sent back so the model can fix them.
    - `give_up`, for when the task is impossible (bad login, missing page).
 3. The page is described to the model through Playwright's accessibility snapshots, which are text, so free models without vision can work with it. Older snapshots are trimmed from the history to fit small context windows.
@@ -61,11 +61,72 @@ React UI ──POST /api/run──▶ Express server ──▶ agent loop ──
 
 The model is only told about `{{USERNAME}}` and `{{PASSWORD}}` placeholders. It types those, and the server swaps in the real values just before the call reaches the browser. The real values are also redacted from every page snapshot before it goes back to the model or the UI.
 
-### Why Playwright MCP?
+## Saving tokens: browser backends and replay
 
-- **Playwright MCP** (used here): free, maintained by Microsoft, and built for LLMs. It works from accessibility snapshots with element refs rather than screenshots, so text-only free models can use it reliably.
-- **Playwright CLI / scripts**: best when the steps are known in advance, but they need hand-written selectors, so there is no LLM reasoning.
-- **[Browser Use](https://github.com/browser-use/browser-use)** (Python, MIT) and **[Stagehand](https://github.com/browserbase/stagehand)** (TS, MIT): also free and good. They work at a higher level and bring their own agent loop and prompts. Playwright MCP keeps the loop in this repo, where it is easy to change, and works with any OpenAI-compatible model.
+The agent can drive the browser five ways (`BROWSER_BACKEND`, `--backend`, or **Advanced → Browser backend** in the UI), and it can replay a recorded run with no LLM at all. Every run now reports its token use (per LLM call in the activity log, and a total next to the result).
+
+| Backend | What the LLM sees |
+| --- | --- |
+| `mcp-full` | All 25 Playwright MCP tools, full page snapshot after every action |
+| `mcp-curated` (default) | 14 Playwright MCP tools, full snapshots |
+| `mcp-minimal` | 4 tools (navigate, snapshot, click, type), full snapshots. No eval, so no replay |
+| `agent-browser` | 7 short tools on [agent-browser](https://github.com/vercel-labs/agent-browser): interactive-only snapshots, only the changes after a click, content read on demand with `browser_eval` |
+| `stagehand` | 4 tools on [Stagehand](https://github.com/browserbase/stagehand) v3 (`navigate`, `act`, `observe`, `extract`). The page goes to Stagehand's own LLM, and those tokens are counted too |
+
+**Replay (on by default, `RPA_REPLAY=off` to disable).** When a run ends with the model submitting exactly the JSON that one eval call returned, the browser steps and that call are saved in `.rpa-cache/replays/`. The next run with the same backend, URL, instructions and schema replays them with **zero LLM calls**. If a step fails, or the result is empty or no longer matches the schema (the site changed), the agent runs the LLM as usual and records a new trace. Traces keep the `{{USERNAME}}`/`{{PASSWORD}}` placeholders, never real credentials. Works with `mcp-full`, `mcp-curated` and `agent-browser`.
+
+### Benchmark
+
+`npm run bench -w server` runs the same task on every backend in a real Chrome, with no API key: an FAO-style page (`server/bench/site/`) where the agent must accept a cookie banner, open the *Monthly* tab and return all 24 rows. Each backend follows the path a good model would take, and at every turn the benchmark rebuilds the exact request this agent sends (system prompt, tool schemas, compacted history) and counts tokens with `o200k_base`. Stagehand's internal LLM calls go to a local mock endpoint that records their size. The replay rows call the real `runAgent` with no API key, which proves no LLM call happened.
+
+Results on 16 Dec 2026 (`@playwright/mcp` 0.0.87, `agent-browser` 0.45.1, Stagehand 3.7.5):
+
+| Approach | LLM turns | Tool schemas per turn | Biggest page state | Total tokens | vs `mcp-full` |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| `mcp-full` | 5 | 4,400 | 5,077 | 54,583 | baseline |
+| `mcp-curated` (eval, enables replay) | 5 | 2,384 | 5,077 | 44,503 | -18% |
+| `mcp-curated`, reading the snapshot | 4 | 2,384 | 5,077 | 33,644 | -38% |
+| `mcp-minimal` | 4 | 831 | 5,077 | 27,432 | -50% |
+| **`agent-browser`** | 5 | 646 | 3,155 | **19,920** | **-64%** |
+| `stagehand`, 1st run | 5 | 460 | 1,272 | 24,924 (17,307 inside Stagehand) | -54% |
+| `stagehand`, 2nd run (action cache) | 5 | 460 | 1,272 | 15,594 (7,977 inside Stagehand) | -71% |
+| **replay**, any run after the first | 0 | 0 | 0 | **0** | **-100%** |
+
+Full numbers: `server/bench/results/latest.md` and `latest.json`.
+
+What this shows:
+
+- **For scheduled runs, replay wins by far**: after one successful run, the same job costs nothing until the site changes. Pair it with `agent-browser` so the runs that do need the LLM are cheap too.
+- **Tool schemas are paid on every turn.** The full Playwright MCP tool list costs about 4,400 tokens per turn. Cutting it to 4 tools halves the run, before any other change.
+- **Page state is the other big cost.** Full Playwright snapshots (about 5,000 tokens here) are re-sent in the history on the next turns. agent-browser sends interactive elements only and, after a click, only what changed (the cookie click returned 4 lines).
+- **Stagehand moves tokens rather than removing them.** The agent's own prompt is the smallest of all (about 7,600 tokens), but each `act`/`extract` sends the page to Stagehand's LLM. Its action cache removed the two `act` calls on the second run; `extract` is not cached. The mock gave perfect answers, so a real model can only add calls.
+- **An eval step costs one more turn** (44.5k vs 33.6k for `mcp-curated`) but makes the run replayable, so it pays back from the second run.
+
+When another option is the better choice:
+
+- **The data has an API or a CSV link**: skip the browser. A plain HTTP fetch costs no tokens and is the most reliable.
+- **Small or free models**: `mcp-minimal` or `agent-browser`. Fewer tools also means fewer wrong tool picks. `mcp-minimal` has no fill/select tools, so it is a bad fit for forms.
+- **Sites that change layout often, or tasks described in words** ("click the second result's price"): `stagehand`. It self-heals selectors, at the cost of its inner LLM calls.
+- **You must stay on your own model endpoint** (OpenRouter, a sovereign or on-prem OpenAI-compatible endpoint): all backends work, but use Stagehand **v3**. In Stagehand v4 (4.5.0) the model setting takes `openai/`, `anthropic/`, `google/`, `groq/` or `cerebras/` model names with a key and headers, and has no `baseURL` field (its `source: "client"` option was not tested here).
+- **Screenshots**: none of these send images. This agent already runs Playwright MCP with `--image-responses omit`.
+
+Caveats: one page and one task, scripted model choices, and `o200k_base` counts, which differ a little from other models' tokenizers. Real sites are usually bigger than the test page, which widens the gap between snapshot-heavy and compact backends. Use the token totals the agent now reports to check this on your own sources.
+
+### Using the backends
+
+```bash
+# agent-browser needs a Chrome: point it at one, or run `npx agent-browser install` once
+BROWSER_BACKEND=agent-browser npm run cli -w server -- <url> '<schema>' "instructions"
+npm run cli -w server -- <url> '<schema>' --backend mcp-minimal --no-replay
+
+# Stagehand v3 is optional
+npm install @browserbasehq/stagehand@3 -w server
+STAGEHAND_MODEL=openai/openai/gpt-4.1-mini npm run cli -w server -- <url> '<schema>' --backend stagehand
+```
+
+### Why Playwright MCP as the default?
+
+It is free, maintained by Microsoft and built for LLMs, it works from accessibility snapshots with element refs rather than screenshots, and it has been the most tested backend in this repo. For lower token use, switch to `agent-browser` and keep replay on.
 
 ## Configuration (`.env`)
 
@@ -80,6 +141,13 @@ The model is only told about `{{USERNAME}}` and `{{PASSWORD}}` placeholders. It 
 | `IGNORE_HTTPS_ERRORS` | `false` | Accept self-signed certificates |
 | `BROWSER_NO_SANDBOX` | `false` | Needed when running as root, e.g. in Docker |
 | `OPENROUTER_BASE_URL` | `https://openrouter.ai/api/v1` | Point at any OpenAI-compatible endpoint |
+| `BROWSER_BACKEND` | `mcp-curated` | `mcp-full`, `mcp-curated`, `mcp-minimal`, `agent-browser` or `stagehand` |
+| `RPA_REPLAY` | `on` | `off` disables record and replay |
+| `RPA_CACHE_DIR` | `.rpa-cache/replays` | Where replay traces are stored |
+| `PW_SNAPSHOT_MODE` | `full` | `none` stops Playwright MCP attaching a snapshot to every action |
+| `STAGEHAND_MODEL` | `openai/openai/gpt-4.1-mini` | Stagehand strips the first `openai/`, so this sends `openai/gpt-4.1-mini` to OpenRouter |
+| `STAGEHAND_BASE_URL` / `STAGEHAND_API_KEY` | OpenRouter values | Any OpenAI-compatible endpoint for Stagehand's own LLM |
+| `STAGEHAND_CACHE_DIR` | `.rpa-cache/stagehand` | Stagehand action cache |
 
 ## Tips for free models
 
@@ -91,8 +159,13 @@ The model is only told about `{{USERNAME}}` and `{{PASSWORD}}` placeholders. It 
 
 ```
 server/src/
-  agent.ts    agent loop, prompts, credential placeholders, history compaction
-  browser.ts  Playwright MCP client (stdio)
+  agent.ts    agent loop, prompts, credential placeholders, history compaction, token accounting
+  replay.ts   record-and-replay cache (no-LLM reruns)
+  backends/   playwrightMcp.ts (full/curated/minimal), agentBrowser.ts, stagehand.ts
+server/bench/
+  tokens.ts   offline token benchmark (npm run bench -w server)
+  site/       local test page
+  results/    latest benchmark output
   llm.ts      OpenRouter chat-completions client with retries
   schema.ts   schema-or-example → JSON Schema, Ajv validation
   index.ts    Express API (POST /api/run streams NDJSON events)
