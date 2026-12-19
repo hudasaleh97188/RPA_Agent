@@ -1,7 +1,7 @@
 import { createBackend, isBackendName, type BackendName, type BrowserBackend, type BrowserTool } from './backends/index.js';
 import { chat, type ChatMessage, type ToolDef } from './llm.js';
 import { runChecks, type Check } from './checks.js';
-import { buildTrace, deleteTrace, loadTrace, parseToolJson, resolveLocator, saveTrace, traceKey, type Trace, type TraceStep } from './replay.js';
+import { buildTrace, fileTraceStore, parseToolJson, resolveLocator, traceKey, type Trace, type TraceStep, type TraceStore } from './replay.js';
 import { makeValidator, toJsonSchema } from './schema.js';
 
 export interface RunInput {
@@ -18,6 +18,8 @@ export interface RunInput {
   replay?: boolean;
   /** Business checks on the result (e.g. applied filter values), enforced on LLM runs and replays. */
   checks?: Check[];
+  /** Where recorded traces are loaded from and saved to. Default: files in RPA_CACHE_DIR. */
+  traces?: TraceStore;
 }
 
 export interface RunUsage {
@@ -80,9 +82,10 @@ export async function runAgent(input: RunInput, emit: (e: AgentEvent) => void, s
 
   // 1. Replay a recorded run with no LLM at all.
   const replayOn = (input.replay ?? process.env.RPA_REPLAY !== 'off') && backendName !== 'stagehand';
+  const traces = input.traces ?? fileTraceStore;
   const key = traceKey(backendName, input.url, input.instructions, { schema, checks: input.checks ?? [] });
   if (replayOn) {
-    const trace = await loadTrace(key);
+    const trace = await traces.load(key);
     if (trace) {
       emit({ type: 'status', message: `Replaying ${trace.steps.length + 1} recorded steps with no LLM…` });
       const data = await replay(trace, backendName, creds, validate, secrets, emit);
@@ -92,7 +95,7 @@ export async function runAgent(input: RunInput, emit: (e: AgentEvent) => void, s
         return data;
       }
       emit({ type: 'status', message: 'Replay failed (the page probably changed). Running the LLM and re-recording…' });
-      await deleteTrace(key);
+      await traces.delete(key);
     }
   }
 
@@ -196,7 +199,7 @@ export async function runAgent(input: RunInput, emit: (e: AgentEvent) => void, s
       if (canReplay) {
         const trace = buildTrace({ key, backend: backendName, url: input.url }, calls, data);
         if (trace) {
-          await saveTrace(trace);
+          await traces.save(trace);
           emit({ type: 'status', message: 'Recorded this run: the next identical run replays with no LLM.' });
         }
       }

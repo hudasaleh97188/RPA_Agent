@@ -26,7 +26,7 @@ export function RpaDetail({ id, me }: { id: number; me: Me }) {
   if (!data) return <Loading error={error} />;
   const { rpa, health, runs, versions, drift } = data;
   const canPause = ['operator', 'approver', 'admin'].includes(me.role);
-  const act = async (path: string, body?: unknown) => { setMsg(''); try { await api(path, { method: 'POST', body }); setPausing(false); setReason(''); reload(); } catch (e) { setMsg((e as Error).message); } };
+  const act = async (path: string, body?: unknown) => { setMsg(''); try { await api(path, { method: 'POST', body }); setPausing(false); setReason(''); reload(); } catch (e) { setMsg((e as Error).message); throw e; } };
   const max = Math.max(1, ...data.tokens.map((t) => t.tokens));
   return (
     <>
@@ -40,6 +40,7 @@ export function RpaDetail({ id, me }: { id: number; me: Me }) {
         </div>
         {canPause && (
           <div className="c-actions">
+            {!rpa.paused && <button className="btn" onClick={() => act(`/rpas/${id}/run`).then(() => setMsg('Run queued. It appears below when a worker picks it up.'), () => {})}>Run now</button>}
             {rpa.paused ? <button className="btn" onClick={() => act(`/rpas/${id}/resume`)}>Resume</button> : <button className="btn" onClick={() => setPausing(!pausing)}>Pause</button>}
           </div>
         )}
@@ -51,7 +52,7 @@ export function RpaDetail({ id, me }: { id: number; me: Me }) {
           <button className="btn primary" style={{ alignSelf: 'flex-end' }} disabled={!reason.trim()}>Pause RPA</button>
         </form>
       )}
-      {msg && <div className="err" role="alert">{msg}</div>}
+      {msg && <div className={msg.startsWith('Run queued') ? 'note' : 'err'} role="alert">{msg}</div>}
 
       {drift && (
         <section aria-label="Open drift" style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>

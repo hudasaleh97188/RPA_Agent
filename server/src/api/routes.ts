@@ -4,6 +4,7 @@ import { verifyChain, type ChainReport } from '../audit.js';
 import { computeHealth, dailyStrip, nextRun, type RunLite } from '../health.js';
 import { lineDiff, specLines } from '../diff.js';
 import { authenticate, devAuthAllowed, requireRole } from './auth.js';
+import { enqueueManual } from '../worker/scheduler.js';
 import { decideVersion, HttpError, setPaused, submitVersion } from './versions.js';
 
 const lite = (r: any): RunLite => ({ status: r.status, drift: r.drift, startedAt: new Date(r.started_at), rows: r.rows });
@@ -96,6 +97,14 @@ export function createApi(pool: pg.Pool): express.Router {
   api.post('/rpas/:id/pause', requireRole('operator', 'approver', 'admin'), async (req, res) => res.json(await setPaused(pool, id(req.params.id), req.user!, true, req.body?.reason)));
   api.post('/rpas/:id/resume', requireRole('operator', 'approver', 'admin'), async (req, res) => res.json(await setPaused(pool, id(req.params.id), req.user!, false, '')));
 
+  api.post('/rpas/:id/run', requireRole('operator', 'approver', 'admin'), async (req, res) => {
+    try {
+      const job = await enqueueManual(pool, id(req.params.id), req.user!.id, req.user!.name);
+      if (!job) throw new HttpError(409, 'A run for this RPA is already queued or running');
+      res.status(202).json(job);
+    } catch (e) { throw e instanceof HttpError ? e : new HttpError(409, (e as Error).message); }
+  });
+
   api.get('/audit', async (req, res) => {
     const days = Math.min(Number(req.query.days) || 7, 3650), rpa = req.query.rpa ? id(String(req.query.rpa)) : null;
     const type = req.query.type ? String(req.query.type) : null;
@@ -107,14 +116,24 @@ export function createApi(pool: pg.Pool): express.Router {
   api.get('/audit/verify', async (_req, res) => { lastVerify = await verifyChain(pool); res.json(lastVerify); });
 
   api.get('/platform', async (_req, res) => {
-    const [size, counts, chain] = await Promise.all([
+    const [size, counts, chain, q, workers, day] = await Promise.all([
       pool.query('select pg_database_size(current_database())::bigint as bytes'),
       pool.query(`select (select count(*) from runs) as runs, (select count(*) from audit_events) as audit_events, (select count(*) from rpas where retired_at is null) as rpas`),
       lastVerify ? Promise.resolve(lastVerify) : verifyChain(pool),
+      pool.query(`select count(*) filter (where status = 'queued')::int as queued, count(*) filter (where status = 'running')::int as running,
+                  extract(epoch from now() - min(run_after) filter (where status = 'queued'))::int as oldest_secs,
+                  count(*) filter (where status = 'missed' and created_at > now() - interval '24 hours')::int as missed_24h from run_jobs`),
+      pool.query(`select id, current_job, jobs_done, extract(epoch from now() - heartbeat_at)::int as age_secs from workers order by id`),
+      pool.query(`select count(*)::int as runs, count(*) filter (where status = 'failed')::int as failed from runs where started_at > now() - interval '24 hours'`),
     ]);
     lastVerify = chain;
-    // Queue, workers, backups and disk are not connected yet (phases 2–4): say so instead of showing made-up numbers.
-    res.json({ database: { bytes: size.rows[0].bytes, ...counts.rows[0] }, chain, queue: null, workers: null, backups: null, artifactsDisk: null });
+    // Backups and disk are not connected yet (phase 4): say so instead of showing made-up numbers.
+    res.json({
+      database: { bytes: size.rows[0].bytes, ...counts.rows[0] }, chain,
+      queue: q.rows[0], last24h: day.rows[0],
+      workers: workers.rows.map((w) => ({ id: w.id, currentJob: w.current_job, jobsDone: w.jobs_done, ageSecs: w.age_secs, alive: w.age_secs < 60 })),
+      backups: null, artifactsDisk: null,
+    });
   });
 
   api.use((err: any, _req: express.Request, res: express.Response, _next: express.NextFunction) => {

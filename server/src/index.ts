@@ -8,6 +8,7 @@ import { createApi } from './api/routes.js';
 import { authenticate, requireRole } from './api/auth.js';
 import { createPool, migrate } from './db/index.js';
 import { seed } from './seed.js';
+import { startPlatform } from './worker/main.js';
 
 const pool = createPool();
 await migrate(pool);
@@ -61,6 +62,9 @@ if (fs.existsSync(webDist)) {
   app.use(express.static(webDist));
   app.get(/^\/(?!api).*/, (_req, res) => res.sendFile(path.join(webDist, 'index.html')));
 }
+
+// Development: scheduler and workers inside this process. Production runs them as separate containers (npm run worker).
+if (process.env.EMBEDDED_WORKER === 'true') startPlatform(pool);
 
 const port = Number(process.env.PORT) || 8787;
 app.listen(port, () => console.log(`RPA Agent server listening on http://localhost:${port}`));

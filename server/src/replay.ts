@@ -176,3 +176,12 @@ function canonical(v: unknown): string {
       : val,
   );
 }
+
+/** Where recorded traces live. Default: files. The platform worker supplies a database-backed store (see worker/executor.ts). */
+export interface TraceStore {
+  load(key: string): Promise<Trace | null>;
+  save(trace: Trace): Promise<void>;
+  delete(key: string): Promise<void>;
+}
+
+export const fileTraceStore: TraceStore = { load: loadTrace, save: saveTrace, delete: deleteTrace };

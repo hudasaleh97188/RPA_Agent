@@ -106,3 +106,36 @@ create trigger audit_no_change before update or delete on audit_events
 drop trigger if exists audit_no_truncate on audit_events;
 create trigger audit_no_truncate before truncate on audit_events
   for each statement execute function audit_events_immutable();
+
+-- Phase 2: scheduling, queue and workers.
+alter table rpa_versions add column if not exists trace jsonb;      -- recorded replay baseline (placeholders only, never secrets)
+alter table runs add column if not exists job_id int;
+
+create table if not exists run_jobs (
+  id serial primary key,
+  rpa_id int not null references rpas(id),
+  version_id int not null references rpa_versions(id),
+  trigger text not null check (trigger in ('schedule','manual')),
+  triggered_by int references users(id),
+  scheduled_for timestamptz,                        -- the nominal time, for schedule jobs
+  status text not null default 'queued' check (status in ('queued','running','done','failed','missed')),
+  attempts int not null default 0,
+  run_after timestamptz not null default now(),
+  locked_by text,
+  heartbeat_at timestamptz,
+  created_at timestamptz not null default now(),
+  started_at timestamptz,
+  run_id int,
+  error text
+);
+-- never two active jobs for one RPA, and one job per scheduled slot
+create unique index if not exists run_jobs_one_active on run_jobs (rpa_id) where status in ('queued','running');
+create unique index if not exists run_jobs_slot on run_jobs (rpa_id, scheduled_for) where scheduled_for is not null;
+
+create table if not exists workers (
+  id text primary key,
+  started_at timestamptz not null default now(),
+  heartbeat_at timestamptz not null default now(),
+  current_job int,
+  jobs_done int not null default 0
+);

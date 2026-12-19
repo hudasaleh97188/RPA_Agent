@@ -10,8 +10,9 @@
     "typecheck": "tsc --noEmit",
     "bench": "tsx bench/tokens.ts",
     "replay-check": "tsx bench/replay-check.ts",
-    "test": "tsx --test test/*.test.ts",
-    "seed": "tsx --env-file-if-exists=../.env src/seed-cli.ts"
+    "test": "tsx --test --test-concurrency=1 test/*.test.ts",
+    "seed": "tsx --env-file-if-exists=../.env src/seed-cli.ts",
+    "worker": "tsx --env-file-if-exists=../.env src/worker/main.ts"
   },
   "dependencies": {
     "@modelcontextprotocol/sdk": "^1.30.1",
