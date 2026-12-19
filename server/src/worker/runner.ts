@@ -1,6 +1,7 @@
 import type pg from 'pg';
 import { appendAudit, withTx } from '../audit.js';
 import { sendAlert } from './alerts.js';
+import { deliver, extractRows, parseDestination } from './destination.js';
 import { hashOf, type ExecResult, type Executor, type Spec } from './executor.js';
 
 export interface WorkerOptions {
@@ -60,6 +61,25 @@ export async function processJob(pool: pg.Pool, job: any, executor: Executor, op
   } catch (err) {
     res = { path: 'llm', status: 'failed', drift: false, steps: [], checks: [], rows: 0, tokens: 0, costUsd: 0, outputHash: null, error: (err as Error).message, transient: true };
   } finally { clearTimeout(timer); clearInterval(beat); }
+
+  // Guard and delivery (not for dry runs, which only prove the steps). A row count that jumps is held for a person, never loaded silently.
+  const [{ id: reserved }] = (await pool.query("select nextval(pg_get_serial_sequence('runs','id'))::int as id")).rows;
+  let delivered = '';
+  if (res.status === 'success' && job.trigger !== 'dry_run') {
+    const spec = ver.spec as Spec & { row_tolerance?: number | null };
+    const tol = spec.row_tolerance === undefined ? 0.1 : spec.row_tolerance;
+    const last = (await pool.query("select rows from runs where rpa_id = $1 and status = 'success' and rows > 0 and trigger <> 'dry_run' order by started_at desc limit 1", [rpa.id])).rows[0];
+    if (tol !== null && last) {
+      const change = Math.abs(res.rows - last.rows) / last.rows, ok = change <= tol;
+      res = { ...res, checks: [...res.checks, { label: `Row count within ${Math.round(tol * 100)}% of last good run (${last.rows})`, passed: ok }] };
+      if (!ok) res = { ...res, status: 'failed', error: `Row count moved ${Math.round(change * 100)}% (was ${last.rows}, now ${res.rows}). Data held, not delivered. Raise row_tolerance in the spec if this is expected.` };
+    }
+    if (res.status === 'success') {
+      try {
+        delivered = await deliver(pool, parseDestination((await pool.query('select destination from rpas where id = $1', [rpa.id])).rows[0].destination), { runId: reserved, sourceUrl: spec.start_url ?? '', extractedAt: started, rows: extractRows(res.data, spec.rows_path) });
+      } catch (e) { res = { ...res, status: 'failed', error: `Delivery failed: ${(e as Error).message}` }; }
+    }
+  }
   const durationMs = Date.now() - started.getTime();
 
   // Network errors and timeouts retry with backoff. A changed site or a failed check does not: retrying cannot fix it.
@@ -75,14 +95,21 @@ export async function processJob(pool: pg.Pool, job: any, executor: Executor, op
   let alert: string | null = null;
   await withTx(pool, async (c) => {
     const run = (await c.query(
-      `insert into runs (rpa_id, version_id, trigger, triggered_by, path, status, drift, started_at, duration_ms, tokens, cost_usd, rows, output_hash, worker, error, job_id)
-       values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16) returning id`,
-      [rpa.id, ver.id, job.trigger, job.triggered_by, res.path, res.status, res.drift, started, durationMs, res.tokens, res.costUsd, res.status === 'success' ? res.rows : 0, res.outputHash, o.id, res.error, job.id])).rows[0].id as number;
+      `insert into runs (id, rpa_id, version_id, trigger, triggered_by, path, status, drift, started_at, duration_ms, tokens, cost_usd, rows, output_hash, worker, error, job_id)
+       values ($17,$1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16) returning id`,
+      [rpa.id, ver.id, job.trigger, job.triggered_by, res.path, res.status, res.drift, started, durationMs, res.tokens, res.costUsd, res.status === 'success' ? res.rows : 0, res.outputHash, o.id, res.error, job.id, reserved])).rows[0].id as number;
     for (const [i, s] of res.steps.entries()) await c.query('insert into run_steps values ($1,$2,$3,$4,$5,$6,$7)', [run, i + 1, s.how, s.call, s.result, s.status, s.durationMs]);
     for (const [i, k] of res.checks.entries()) await c.query('insert into run_checks values ($1,$2,$3,$4)', [run, i + 1, k.label, k.passed]);
 
-    if (res.status === 'success') {
-      await appendAudit(c, { actor, eventType: 'run.completed', rpaId: rpa.id, subject: `${rpa.name} · run ${run}`, detail: `${res.path === 'replay' ? 'Replay' : 'LLM'} · ${res.rows} rows · ${res.tokens} tokens`, payload: { runId: run, outputHash: res.outputHash } });
+    if (job.trigger === 'dry_run') {
+      const passed = res.status === 'success' && res.checks.every((k) => k.passed);
+      const rowsOut = res.status === 'success' ? extractRows(res.data, (ver.spec as Spec).rows_path).slice(0, 5) : [];
+      const cols = [...new Set(rowsOut.flatMap((r) => (r && typeof r === 'object' ? Object.keys(r as object) : ['value'])))];
+      const sample = { columns: cols, rows: rowsOut.map((r) => cols.map((k) => { const v = r && typeof r === 'object' ? (r as any)[k] : r; return v === undefined ? '' : typeof v === 'object' ? JSON.stringify(v) : String(v); })), totalRows: res.rows };
+      if (passed) await c.query("update rpa_versions set state = 'dry_run_passed', sample = $2, trace = coalesce($3::jsonb, trace) where id = $1 and state in ('draft','rejected','dry_run_passed')", [ver.id, JSON.stringify(sample), res.newTrace ? JSON.stringify(res.newTrace) : null]);
+      await appendAudit(c, { actor, eventType: passed ? 'dry_run.passed' : 'dry_run.failed', rpaId: rpa.id, subject: `${rpa.name} · v${ver.n}`, detail: passed ? `${res.rows} rows · trace recorded as the replay baseline` : (res.error ?? 'A check failed'), payload: { runId: run, versionId: ver.id } });
+    } else if (res.status === 'success') {
+      await appendAudit(c, { actor, eventType: 'run.completed', rpaId: rpa.id, subject: `${rpa.name} · run ${run}`, detail: `${res.path === 'replay' ? 'Replay' : 'LLM'} · ${res.rows} rows · ${res.tokens} tokens${delivered ? ` · delivered to ${delivered}` : ''}`, payload: { runId: run, outputHash: res.outputHash } });
       if (res.newTrace && !ver.trace) {
         await c.query('update rpa_versions set trace = $2 where id = $1', [ver.id, JSON.stringify(res.newTrace)]);
         await appendAudit(c, { actor, eventType: 'trace.recorded', rpaId: rpa.id, subject: `v${ver.n}`, detail: 'First recorded trace saved as the replay baseline', payload: { runId: run } });
@@ -101,7 +128,7 @@ export async function processJob(pool: pg.Pool, job: any, executor: Executor, op
       }
     } else {
       await appendAudit(c, { actor, eventType: 'run.failed', rpaId: rpa.id, subject: `${rpa.name} · run ${run}`, detail: res.error ?? 'Failed', payload: { runId: run } });
-      alert = `${rpa.name}: run ${run} failed. ${res.error ?? ''}`.trim();
+      if (job.trigger !== 'dry_run') alert = `${rpa.name}: run ${run} failed. ${res.error ?? ''}`.trim();
     }
     await c.query('update run_jobs set status = $2, run_id = $3, locked_by = null, error = $4 where id = $1', [job.id, res.status === 'success' ? 'done' : 'failed', run, res.error]);
     await c.query('update workers set jobs_done = jobs_done + 1, current_job = null where id = $1', [o.id]);

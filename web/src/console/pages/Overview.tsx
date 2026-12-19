@@ -1,11 +1,11 @@
 import { useApi } from '../api';
-import { num, pct, repair, tokens, when } from '../util';
+import { destLabel, num, pct, repair, tokens, when } from '../util';
 import { Loading, Strip, STATUS_COLOR, STATUS_LABEL, StatusMark, type Status } from '../ui';
 import { useState } from 'react';
 
 interface Row { id: number; name: string; site: string; owner: string; destination: string; status: Status; reason: string; pausedBy: string | null;
   last: { id: number; startedAt: string; status: string; path: string; drift: boolean; rows: number; tokens: number } | null; nextRunAt: string | null; strip: string[] }
-interface Data { rpas: Row[]; attention: { kind: string; rpaId: number; versionId?: number; title: string; detail: string }[];
+interface Data { drafts: { rpa_id: number; name: string; version_id: number; n: number; state: string; builder: string }[]; rpas: Row[]; attention: { kind: string; rpaId: number; versionId?: number; title: string; detail: string }[];
   kpis: { successRate7d: number | null; replayHitRate7d: number | null; tokens7d: number; meanRepairSecs: number | null } }
 
 const COLS = 'minmax(120px,1fr) minmax(240px,2.4fr) minmax(160px,1.4fr) minmax(110px,1fr) 150px';
@@ -35,6 +35,11 @@ export function Overview() {
         ))}
       </section>
 
+      {data.drafts.length > 0 && (
+        <section aria-label="Drafts"><h2 className="eyebrow rule" style={{ paddingBottom: 6 }}>Drafts · {data.drafts.length}</h2>
+          {data.drafts.map((d) => <div className="attn" key={d.version_id}><div><b>{d.name} · v{d.n}</b><span>{d.state === 'dry_run_passed' ? 'Dry run passed, ready to submit' : 'Not proven yet'} · {d.builder}</span></div><a href={`#/draft/${d.version_id}`} style={{ fontWeight: 600 }}>Open →</a></div>)}
+        </section>)}
+
       <section className="kpis" aria-label="Last 7 days">
         <div><b>{pct(data.kpis.successRate7d)}</b><span>runs succeeded in the last 7 days</span></div>
         <div><b>{pct(data.kpis.replayHitRate7d)}</b><span>replay hit rate: runs with zero LLM calls</span></div>
@@ -55,7 +60,7 @@ export function Overview() {
           {rows.map((r) => (
             <a className="tr" href={`#/rpa/${r.id}`} key={r.id} style={{ gridTemplateColumns: COLS }}>
               <span className="st" style={{ color: STATUS_COLOR[r.status] }} title={r.reason}><StatusMark status={r.status} />{STATUS_LABEL[r.status]}</span>
-              <span style={{ display: 'flex', flexDirection: 'column', gap: 2, minWidth: 0 }}><b style={{ fontSize: 16 }}>{r.name}</b><span className="muted" style={{ fontSize: 13 }}>{r.site} · {r.owner} · {r.destination}</span></span>
+              <span style={{ display: 'flex', flexDirection: 'column', gap: 2, minWidth: 0 }}><b style={{ fontSize: 16 }}>{r.name}</b><span className="muted" style={{ fontSize: 13 }}>{r.site} · {r.owner} · {destLabel(r.destination)}</span></span>
               <span style={{ display: 'flex', flexDirection: 'column', gap: 2 }}><span>{r.last ? `${when(r.last.startedAt)} · ${r.last.status === 'failed' ? 'failed' : `${num(r.last.rows)} rows`}` : '—'}</span><span className="mono muted" style={{ fontSize: 12 }}>{how(r)}</span></span>
               <span className="muted">{r.status === 'paused' ? `Paused${r.pausedBy ? ` by ${r.pausedBy}` : ''}` : when(r.nextRunAt)}</span>
               <Strip days={r.strip} />

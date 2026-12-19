@@ -11,18 +11,18 @@ const pool = createPool(process.env.TEST_DATABASE_URL || 'postgres://rpa:rpa@loc
 let owner = 0;
 
 before(async () => {
-  await pool.query('drop schema public cascade; create schema public');
+  await pool.query('drop schema if exists output cascade; drop schema public cascade; create schema public');
   await migrate(pool);
 });
 after(() => pool.end());
 beforeEach(async () => {
-  await pool.query('drop schema public cascade; create schema public'); await migrate(pool);   // audit_events cannot be truncated, so start from a clean schema
+  await pool.query('drop schema if exists output cascade; drop schema public cascade; create schema public'); await migrate(pool);   // audit_events cannot be truncated, so start from a clean schema
   owner = (await pool.query("insert into users (name,email,role) values ('Owner','o@x','builder') returning id")).rows[0].id;
 });
 
 const spec = { start_url: 'https://x.example', output_schema: { rows: [{ a: 1 }] }, check_defs: [{ path: 'rows', minCount: 1 }] };
 async function mkRpa(name: string, site = 'site-a', time: string | null = '06:00', trace: unknown = null, createdAt = '2026-01-01') {
-  const r = (await pool.query('insert into rpas (name,site,destination,schedule_label,schedule_time,owner_id,created_at) values ($1,$2,$3,$4,$5,$6,$7) returning id', [name, site, 'dest', 'Daily', time, owner, createdAt])).rows[0].id;
+  const r = (await pool.query('insert into rpas (name,site,destination,schedule_label,schedule_time,owner_id,created_at) values ($1,$2,$3,$4,$5,$6,$7) returning id', [name, site, 'none', 'Daily', time, owner, createdAt])).rows[0].id;
   const v = (await pool.query("insert into rpa_versions (rpa_id,n,state,spec,spec_hash,built_by,trace) values ($1,3,'approved',$2,'h',$3,$4) returning id", [r, JSON.stringify(spec), owner, trace ? JSON.stringify(trace) : null])).rows[0].id;
   await pool.query('update rpas set active_version_id = $2 where id = $1', [r, v]);
   return { rpaId: r as number, versionId: v as number };
@@ -35,30 +35,30 @@ const chainOk = async () => assert.equal((await verifyChain(pool)).ok, true);
 
 describe('scheduler', () => {
   const at = (iso: string) => new Date(iso);
-  test('lastDue is the latest 06:00 Dubai slot (02:00 UTC)', () => {
-    assert.equal(lastDue('06:00', at('2026-12-20T02:10:00Z')).toISOString(), '2026-12-20T02:00:00.000Z');
-    assert.equal(lastDue('06:00', at('2026-12-20T01:00:00Z')).toISOString(), '2026-12-19T02:00:00.000Z');
+  test('lastDue is the latest 06:00 slot', () => {
+    assert.equal(lastDue('06:00', at('2026-12-20T06:10:00Z'), 'UTC').toISOString(), '2026-12-20T06:00:00.000Z');
+    assert.equal(lastDue('06:00', at('2026-12-20T01:00:00Z'), 'UTC').toISOString(), '2026-12-19T06:00:00.000Z');
   });
   test('queues a due slot exactly once', async () => {
     await mkRpa('A');
-    assert.deepEqual(await schedulerTick(pool, at('2026-12-20T02:10:00Z')), { queued: 1, missed: 0 });
-    assert.deepEqual(await schedulerTick(pool, at('2026-12-20T02:11:00Z')), { queued: 0, missed: 0 });
+    assert.deepEqual(await schedulerTick(pool, at('2026-12-20T06:10:00Z')), { queued: 1, missed: 0 });
+    assert.deepEqual(await schedulerTick(pool, at('2026-12-20T06:11:00Z')), { queued: 0, missed: 0 });
     assert.equal((await pool.query('select count(*)::int n from run_jobs')).rows[0].n, 1);
   });
   test('records a missed run once when the slot is too old', async () => {
     await mkRpa('A');
-    assert.deepEqual(await schedulerTick(pool, at('2026-12-20T03:30:00Z')), { queued: 0, missed: 1 });
-    assert.deepEqual(await schedulerTick(pool, at('2026-12-20T03:31:00Z')), { queued: 0, missed: 0 });
+    assert.deepEqual(await schedulerTick(pool, at('2026-12-20T07:30:00Z')), { queued: 0, missed: 1 });
+    assert.deepEqual(await schedulerTick(pool, at('2026-12-20T07:31:00Z')), { queued: 0, missed: 0 });
     assert.equal((await pool.query("select count(*)::int n from audit_events where event_type = 'run.missed'")).rows[0].n, 1);
     await chainOk();
   });
   test('skips paused, manual-only and not-yet-created RPAs, and slots that already ran', async () => {
     const p = await mkRpa('Paused'); await pool.query("update rpas set paused_at = now(), paused_by = $2, paused_reason = 'x' where id = $1", [p.rpaId, owner]);
     await mkRpa('Manual', 'b', null);
-    await mkRpa('New', 'c', '06:00', null, '2026-12-20T02:03:00Z');
+    await mkRpa('New', 'c', '06:00', null, '2026-12-20T06:03:00Z');
     const done = await mkRpa('Done', 'd');
-    await pool.query("insert into runs (rpa_id,version_id,trigger,path,status,started_at,duration_ms) values ($1,$2,'schedule','replay','success','2026-12-20T02:00:00Z',1000)", [done.rpaId, done.versionId]);
-    assert.deepEqual(await schedulerTick(pool, at('2026-12-20T02:05:00Z')), { queued: 0, missed: 0 });
+    await pool.query("insert into runs (rpa_id,version_id,trigger,path,status,started_at,duration_ms) values ($1,$2,'schedule','replay','success','2026-12-20T06:00:00Z',1000)", [done.rpaId, done.versionId]);
+    assert.deepEqual(await schedulerTick(pool, at('2026-12-20T06:05:00Z')), { queued: 0, missed: 0 });
   });
   test('manual runs: one at a time, never while paused', async () => {
     const a = await mkRpa('A');
@@ -181,5 +181,53 @@ describe('AgentExecutor', () => {
     assert.deepEqual(credentialsFor('licensing-svc', { RPA_CRED_LICENSING_SVC_USERNAME: 'u', RPA_CRED_LICENSING_SVC_PASSWORD: 'p' }), { username: 'u', password: 'p' });
     assert.equal(credentialsFor('nope', {}), undefined);
     assert.equal(countRows({ rows: [1, 2, 3] }), 3); assert.equal(countRows({ a: { b: [1] } }, 'a.b'), 1);
+  });
+});
+
+describe('delivery', () => {
+  const rows = (n: number) => ({ rows: Array.from({ length: n }, (_, i) => ({ i })) });
+  const dest = (id: number, d: string) => pool.query('update rpas set destination = $2 where id = $1', [id, d]);
+
+  test('table delivery writes rows with lineage, and re-delivering a run replaces rather than duplicates', async () => {
+    const a = await mkRpa('A'); await dest(a.rpaId, 'table:things');
+    const j = await claimed(a.rpaId, a.versionId);
+    assert.equal(await processJob(pool, j, exec({ rows: 3, data: rows(3) }), W), 'done');
+    const runId = (await pool.query('select id from runs')).rows[0].id;
+    const got = (await pool.query('select run_id, row_n, source_url, data from output.things order by row_n')).rows;
+    assert.equal(got.length, 3); assert.equal(got[0].run_id, runId); assert.equal(got[0].source_url, 'https://x.example'); assert.deepEqual(got[2].data, { i: 2 });
+    const { deliver } = await import('../src/worker/destination.js');
+    await deliver(pool, { kind: 'table', name: 'things' }, { runId, sourceUrl: 'u', extractedAt: new Date(), rows: [{ i: 9 }] });
+    assert.equal((await pool.query('select count(*)::int n from output.things')).rows[0].n, 1);
+    assert.equal((await pool.query('select count(*)::int n from output.things_latest')).rows[0].n, 1);
+  });
+  test('a row count that jumps is held, not delivered, and fails the run with an alert', async () => {
+    const a = await mkRpa('A'); await dest(a.rpaId, 'table:things');
+    await processJob(pool, await claimed(a.rpaId, a.versionId), exec({ rows: 100, data: rows(100) }), W);
+    const j = await claimed(a.rpaId, a.versionId);
+    assert.equal(await processJob(pool, j, exec({ rows: 10, data: rows(10) }), W), 'failed');
+    const last = (await pool.query('select status, error from runs order by id desc limit 1')).rows[0];
+    assert.equal(last.status, 'failed'); assert.match(last.error, /held, not delivered/);
+    assert.equal((await pool.query('select count(*)::int n from output.things')).rows[0].n, 100);   // the good data is untouched
+  });
+  test('row_tolerance null turns the guard off', async () => {
+    const a = await mkRpa('A'); await dest(a.rpaId, 'none');
+    await pool.query("update rpa_versions set spec = spec || '{\"row_tolerance\": null}'::jsonb where id = $1", [a.versionId]);
+    await processJob(pool, await claimed(a.rpaId, a.versionId), exec({ rows: 100, data: rows(100) }), W);
+    assert.equal(await processJob(pool, await claimed(a.rpaId, a.versionId), exec({ rows: 1, data: rows(1) }), W), 'done');
+  });
+  test('file delivery writes the run file and latest.json', async () => {
+    const os = await import('node:os'), fs = await import('node:fs/promises'), path = await import('node:path');
+    process.env.OUTPUT_DIR = await fs.mkdtemp(path.join(os.tmpdir(), 'rpa-out-'));
+    const a = await mkRpa('A'); await dest(a.rpaId, 'file:report');
+    await processJob(pool, await claimed(a.rpaId, a.versionId), exec({ rows: 2, data: rows(2) }), W);
+    const latest = JSON.parse(await fs.readFile(path.join(process.env.OUTPUT_DIR, 'report', 'latest.json'), 'utf8'));
+    assert.equal(latest.rows.length, 2); assert.ok(latest.run_id);
+    delete process.env.OUTPUT_DIR;
+  });
+  test('a bad destination fails the run instead of writing anywhere', async () => {
+    const a = await mkRpa('A'); await dest(a.rpaId, 'table:Robert); drop table users;--');
+    assert.equal(await processJob(pool, await claimed(a.rpaId, a.versionId), exec({ rows: 1, data: rows(1) }), W), 'failed');
+    assert.match((await pool.query('select error from runs')).rows[0].error, /Bad destination/);
+    assert.equal((await pool.query('select count(*)::int n from users')).rows[0].n, 1);
   });
 });

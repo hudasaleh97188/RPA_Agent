@@ -43,7 +43,7 @@ export function Audit() {
           <div className="tr h" style={{ gridTemplateColumns: COLS }}><span>When</span><span>Event</span><span>Who</span><span>Subject</span><span>Hash chain</span></div>
           {data.events.map((e) => (
             <div className="tr" key={e.seq} style={{ gridTemplateColumns: COLS, alignItems: 'start', fontSize: 14, lineHeight: 1.4 }}>
-              <span className="mono muted" style={{ fontSize: 12 }}>{new Date(e.ts).toLocaleString('en-GB', { timeZone: 'Asia/Dubai', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })}</span>
+              <span className="mono muted" style={{ fontSize: 12 }}>{new Date(e.ts).toLocaleString('en-GB', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })}</span>
               <span style={{ display: 'flex', flexDirection: 'column', gap: 2 }}><b>{e.event_type}</b><span className="muted" style={{ fontSize: 13 }}>{e.detail}</span></span>
               <span>{e.actor}</span><span style={{ color: '#3D4742' }}>{e.subject}</span>
               <span className="mono muted" style={{ fontSize: 12, lineHeight: 1.6 }}>{short(e.prev_hash)}<br />→ <span style={{ color: 'var(--ink)', fontWeight: 500 }}>{short(e.hash)}</span></span>
@@ -52,7 +52,7 @@ export function Audit() {
           {data.events.length === 0 && <p className="lede" style={{ padding: 12 }}>No events match.</p>}
         </div></div>
       )}
-      <p className="muted" style={{ margin: 0, fontSize: 13, maxWidth: 760, lineHeight: 1.5 }}>Retention (proposed, to be confirmed against ADAFSA’s records policy): events 3 years, screenshots and traces 12 months, LLM prompt text 90 days.</p>
+      <p className="muted" style={{ margin: 0, fontSize: 13, maxWidth: 760, lineHeight: 1.5 }}>Retention (proposed, not enforced yet): events 3 years, screenshots and traces 12 months, LLM prompt text 90 days.</p>
     </>
   );
 }

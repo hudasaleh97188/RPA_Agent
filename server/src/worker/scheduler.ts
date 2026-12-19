@@ -1,14 +1,12 @@
 import type pg from 'pg';
 import { appendAudit, withTx } from '../audit.js';
-import { nextRun } from '../health.js';
+import { lastDaily } from '../tz.js';
 
 /** A run that has not started this long after its scheduled time is reported as missed. */
 export const MISSED_AFTER_MS = Number(process.env.MISSED_AFTER_MIN || 30) * 60_000;
 
-/** The most recent scheduled instant at or before `now` for a daily "HH:MM" Asia/Dubai schedule. */
-export function lastDue(time: string, now: Date): Date {
-  return new Date(nextRun(time, now)!.getTime() - 864e5);
-}
+/** The most recent scheduled instant at or before `now` for a daily "HH:MM" schedule (app time zone). */
+export const lastDue = (time: string, now: Date, tz?: string): Date => lastDaily(time, now, tz);
 
 /**
  * One scheduler pass. Safe to run from several processes and to repeat: each (RPA, slot) is one row.

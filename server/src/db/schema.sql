@@ -12,7 +12,7 @@ create table if not exists rpas (
   site text not null,
   destination text not null,
   schedule_label text not null,
-  schedule_time text,                              -- HH:MM Asia/Dubai, null = manual only
+  schedule_time text,                              -- HH:MM in APP_TIMEZONE, null = manual only
   schedule_hours numeric not null default 24,      -- expected interval, for the freshness rule
   owner_id int not null references users(id),
   paused_by int references users(id),
@@ -139,3 +139,9 @@ create table if not exists workers (
   current_job int,
   jobs_done int not null default 0
 );
+
+-- Phase 3: dry runs from the Designer.
+alter table runs drop constraint if exists runs_trigger_check;
+alter table runs add constraint runs_trigger_check check (trigger in ('schedule','manual','dry_run'));
+alter table run_jobs drop constraint if exists run_jobs_trigger_check;
+alter table run_jobs add constraint run_jobs_trigger_check check (trigger in ('schedule','manual','dry_run'));

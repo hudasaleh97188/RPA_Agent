@@ -1,6 +1,7 @@
 import crypto from 'node:crypto';
 import type pg from 'pg';
 import { appendAudit, withTx } from './audit.js';
+import { appTimezone, localDate, zonedToUtc } from './tz.js';
 
 const sha = (s: string) => crypto.createHash('sha256').update(s).digest('hex');
 const DAY = 864e5;
@@ -16,27 +17,28 @@ export async function seed(pool: pg.Pool, now = new Date()): Promise<boolean> {
     const layla = await mkUser('Layla H.', 'layla@example.org', 'approver'), sara = await mkUser('Sara A.', 'sara@example.org', 'operator');
     await mkUser('Khalid R.', 'khalid@example.org', 'approver'); await mkUser('Dana M.', 'dana@example.org', 'auditor'); await mkUser('Admin', 'admin@example.org', 'admin');
 
-    const at = (daysAgo: number, hhmm: string) => { const [h, m] = hhmm.split(':').map(Number); const d = new Date(now.getTime() - daysAgo * DAY); return new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate(), h - 4, m)); };
+    const tz = appTimezone();
+    const at = (daysAgo: number, hhmm: string) => { const [h, m] = hhmm.split(':').map(Number); const l = localDate(new Date(now.getTime() - daysAgo * DAY), tz); return zonedToUtc(l.y, l.m, l.d, h, m, tz); };
     const audit = (actor: string, eventType: string, rpaId: number, subject: string, detail: string, when: Date, payload: Record<string, unknown> = {}) => appendAudit(c, { actor, eventType, rpaId, subject, detail, payload, at: when });
 
     interface Def { name: string; site: string; dest: string; time: string; owner: number; spec: ReturnType<typeof specFor>; rows: number; outcome: (d: number) => 'r' | 'd' | 'f' | 'x'; paused?: boolean }
     const defs: Def[] = [
-      { name: 'Import permits', site: 'Customs portal', dest: 'ADAFSA_LND.imp_permits', time: '06:00', owner: omar, rows: 640, outcome: (d) => (d < 3 ? 'f' : 'r'),
-        spec: specFor({ url: 'https://customs.example/permits', login: 'stored credential “customs-ro”', steps: ['select combobox “Region” = GCC', 'click button “Apply filter”', 'extract table “Permits”'], checks: ['at least one row', 'Region equals GCC'], dest: 'ADAFSA_LND.imp_permits' }) },
-      { name: 'Inspection results, daily', site: 'Inspection system', dest: 'ADAFSA_LND.insp_daily', time: '05:30', owner: mariam, rows: 2090, outcome: (d) => (d < 2 ? 'd' : 'r'),
-        spec: specFor({ url: 'https://inspections.example/results', login: 'stored credential “insp-ro”', steps: ['select combobox “Status” = Completed', 'click button “Apply filter”', 'extract table “Results”'], checks: ['at least one row', 'Status equals Completed', 'row count within 10% of last run'], dest: 'ADAFSA_LND.insp_daily' }) },
-      { name: 'Licence register export', site: 'Licensing portal', dest: 'ADAFSA_LND.licences', time: '06:00', owner: mariam, rows: 1284, outcome: () => 'r',
-        spec: specFor({ url: 'https://licensing.example/register', login: 'stored credential “licensing-svc”', steps: ['select combobox “Region” = GCC', 'click button “Apply filter”', 'extract table “Register”'], checks: ['at least one row', 'Region equals GCC'], dest: 'ADAFSA_LND.licences' }) },
-      { name: 'Pesticide registry sync', site: 'Registry site', dest: 'file share', time: '04:00', owner: omar, rows: 312, outcome: (d) => (d === 18 ? 'd' : 'r'),
-        spec: specFor({ url: 'https://registry.example/pesticides', login: 'none', steps: ['select combobox “Type” = Registered', 'click button “Apply filter”', 'extract table “Products”'], checks: ['at least one row'], dest: 'file share' }) },
-      { name: 'Retail price survey', site: 'Retailer site', dest: 'ADAFSA_LND.prices', time: '07:15', owner: omar, rows: 96, outcome: () => 'r',
-        spec: specFor({ url: 'https://retailer.example/prices', login: 'stored credential “retail-ro”', steps: ['select combobox “Category” = Staples', 'click button “Search”', 'extract table “Price list”'], checks: ['at least one row'], dest: 'ADAFSA_LND.prices' }) },
-      { name: 'Lab results intake', site: 'Lab portal', dest: 'ADAFSA_LND.lab_results', time: '08:00', owner: mariam, rows: 220, outcome: (d) => (d >= 11 ? 'x' : 'r'), paused: true,
-        spec: specFor({ url: 'https://lab.example/results', login: 'stored credential “lab-ro”', steps: ['click button “This week”', 'extract table “Results”'], checks: ['at least one row'], dest: 'ADAFSA_LND.lab_results' }) },
+      { name: 'Import permits', site: 'Customs portal', dest: 'table:imp_permits', time: '06:00', owner: omar, rows: 640, outcome: (d) => (d < 3 ? 'f' : 'r'),
+        spec: specFor({ url: 'https://customs.example/permits', login: 'stored credential “customs-ro”', steps: ['select combobox “Region” = GCC', 'click button “Apply filter”', 'extract table “Permits”'], checks: ['at least one row', 'Region equals GCC'], dest: 'table:imp_permits' }) },
+      { name: 'Inspection results, daily', site: 'Inspection system', dest: 'table:insp_daily', time: '05:30', owner: mariam, rows: 2090, outcome: (d) => (d < 2 ? 'd' : 'r'),
+        spec: specFor({ url: 'https://inspections.example/results', login: 'stored credential “insp-ro”', steps: ['select combobox “Status” = Completed', 'click button “Apply filter”', 'extract table “Results”'], checks: ['at least one row', 'Status equals Completed', 'row count within 10% of last run'], dest: 'table:insp_daily' }) },
+      { name: 'Licence register export', site: 'Licensing portal', dest: 'table:licences', time: '06:00', owner: mariam, rows: 1284, outcome: () => 'r',
+        spec: specFor({ url: 'https://licensing.example/register', login: 'stored credential “licensing-svc”', steps: ['select combobox “Region” = GCC', 'click button “Apply filter”', 'extract table “Register”'], checks: ['at least one row', 'Region equals GCC'], dest: 'table:licences' }) },
+      { name: 'Pesticide registry sync', site: 'Registry site', dest: 'file:pesticides', time: '04:00', owner: omar, rows: 312, outcome: (d) => (d === 18 ? 'd' : 'r'),
+        spec: specFor({ url: 'https://registry.example/pesticides', login: 'none', steps: ['select combobox “Type” = Registered', 'click button “Apply filter”', 'extract table “Products”'], checks: ['at least one row'], dest: 'file:pesticides' }) },
+      { name: 'Retail price survey', site: 'Retailer site', dest: 'table:prices', time: '07:15', owner: omar, rows: 96, outcome: () => 'r',
+        spec: specFor({ url: 'https://retailer.example/prices', login: 'stored credential “retail-ro”', steps: ['select combobox “Category” = Staples', 'click button “Search”', 'extract table “Price list”'], checks: ['at least one row'], dest: 'table:prices' }) },
+      { name: 'Lab results intake', site: 'Lab portal', dest: 'table:lab_results', time: '08:00', owner: mariam, rows: 220, outcome: (d) => (d >= 11 ? 'x' : 'r'), paused: true,
+        spec: specFor({ url: 'https://lab.example/results', login: 'stored credential “lab-ro”', steps: ['click button “This week”', 'extract table “Results”'], checks: ['at least one row'], dest: 'table:lab_results' }) },
     ];
 
     for (const d of defs) {
-      const rpa = (await c.query('insert into rpas (name,site,destination,schedule_label,schedule_time,schedule_hours,owner_id) values ($1,$2,$3,$4,$5,24,$6) returning id', [d.name, d.site, d.dest, `Daily ${d.time} Asia/Dubai`, d.time, d.owner])).rows[0].id as number;
+      const rpa = (await c.query('insert into rpas (name,site,destination,schedule_label,schedule_time,schedule_hours,owner_id) values ($1,$2,$3,$4,$5,24,$6) returning id', [d.name, d.site, d.dest, `Daily ${d.time} ${tz}`, d.time, d.owner])).rows[0].id as number;
       const v3 = (await c.query("insert into rpa_versions (rpa_id,n,state,spec,spec_hash,impact_class,impact,sample,built_by,submitted_at,decided_by,decided_at,decision_reason) values ($1,3,'approved',$2,$3,'low',$4,'[]',$5,$6,$7,$6,'Dry run passed; destination and impact class reviewed') returning id", [rpa, JSON.stringify(d.spec), sha(JSON.stringify(d.spec)), JSON.stringify({ affects: 'Internal reporting', personalData: 'None' }), d.owner, at(40, '10:00'), layla])).rows[0].id as number;
       await c.query('update rpas set active_version_id = $2 where id = $1', [rpa, v3]);
       await audit(defs.find((x) => x.owner === d.owner) ? (d.owner === omar ? 'Omar S.' : 'Mariam K.') : 'Builder', 'version.submitted', rpa, 'v3', 'content hash ' + sha(JSON.stringify(d.spec)).slice(0, 8) + '…', at(40, '09:30'), { versionId: v3 });

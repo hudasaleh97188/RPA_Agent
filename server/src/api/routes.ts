@@ -5,6 +5,7 @@ import { computeHealth, dailyStrip, nextRun, type RunLite } from '../health.js';
 import { lineDiff, specLines } from '../diff.js';
 import { authenticate, devAuthAllowed, requireRole } from './auth.js';
 import { enqueueManual } from '../worker/scheduler.js';
+import { createDraft, editVersion, newVersion, requestDryRun } from './designer.js';
 import { decideVersion, HttpError, setPaused, submitVersion } from './versions.js';
 
 const lite = (r: any): RunLite => ({ status: r.status, drift: r.drift, startedAt: new Date(r.started_at), rows: r.rows });
@@ -24,8 +25,9 @@ export function createApi(pool: pg.Pool): express.Router {
 
   api.get('/overview', async (_req, res) => {
     const now = new Date();
-    const rpas = (await pool.query(`select r.*, u.name as owner, p.name as paused_by_name from rpas r join users u on u.id = r.owner_id left join users p on p.id = r.paused_by where r.retired_at is null order by r.id`)).rows;
-    const runs = (await pool.query(`select * from runs where started_at > now() - interval '31 days' order by started_at desc`)).rows;
+    const rpas = (await pool.query(`select r.*, u.name as owner, p.name as paused_by_name from rpas r join users u on u.id = r.owner_id left join users p on p.id = r.paused_by where r.retired_at is null and r.active_version_id is not null order by r.id`)).rows;
+    const runs = (await pool.query(`select * from runs where started_at > now() - interval '31 days' and trigger <> 'dry_run' order by started_at desc`)).rows;
+    const drafts = (await pool.query(`select r.id as rpa_id, r.name, v.id as version_id, v.n, v.state, u.name as builder from rpas r join rpa_versions v on v.rpa_id = r.id join users u on u.id = v.built_by where r.active_version_id is null and r.retired_at is null and v.state in ('draft','dry_run_passed') order by v.id desc`)).rows;
     const rows = rpas.map((r) => {
       const mine = runs.filter((x) => x.rpa_id === r.id);
       const l = mine.map(lite);
@@ -44,18 +46,18 @@ export function createApi(pool: pg.Pool): express.Router {
     const ok = week.filter((x) => x.status === 'success');
     const drifts = (await pool.query(`select extract(epoch from (v.decided_at - r.started_at)) as secs from rpa_versions v join runs r on r.rpa_id = v.rpa_id and r.drift where v.kind = 'drift' and v.state = 'approved'`)).rows;
     res.json({
-      generatedAt: now, rpas: rows, attention,
+      generatedAt: now, rpas: rows, attention, drafts,
       kpis: { successRate7d: week.length ? ok.length / week.length : null, replayHitRate7d: week.length ? week.filter((x) => x.path === 'replay' && x.status === 'success').length / week.length : null, tokens7d: week.reduce((s, x) => s + x.tokens, 0), meanRepairSecs: drifts.length ? drifts.reduce((s, x) => s + x.secs, 0) / drifts.length : null },
     });
   });
 
   api.get('/rpas/:id', async (req, res) => {
     const rid = id(req.params.id), now = new Date();
-    const r = (await pool.query('select r.*, u.name as owner, p.name as paused_by_name from rpas r join users u on u.id = r.owner_id left join users p on p.id = r.paused_by where r.id = $1', [rid])).rows[0];
+    const r = (await pool.query('select r.*, u.name as owner, u.id as owner_user_id, p.name as paused_by_name from rpas r join users u on u.id = r.owner_id left join users p on p.id = r.paused_by where r.id = $1', [rid])).rows[0];
     if (!r) throw new HttpError(404, 'RPA not found');
     const runs = (await pool.query('select * from runs where rpa_id = $1 order by started_at desc limit 40', [rid])).rows;
     const versions = (await pool.query('select v.id, v.n, v.kind, v.state, v.spec_hash, v.submitted_at, v.decided_at, v.decision_reason, b.name as built_by, d.name as decided_by from rpa_versions v join users b on b.id = v.built_by left join users d on d.id = v.decided_by where v.rpa_id = $1 order by v.n desc', [rid])).rows;
-    const health = computeHealth({ paused: !!r.paused_at, scheduleHours: r.schedule_hours, runs: runs.map(lite), now });
+    const health = computeHealth({ paused: !!r.paused_at, scheduleHours: r.schedule_hours, runs: runs.filter((x) => x.trigger !== 'dry_run').map(lite), now });
     const tokens = (await pool.query(`select d::date as day, coalesce(sum(tokens),0)::int as tokens from generate_series(now()::date - 29, now()::date, '1 day') d left join runs on runs.rpa_id = $1 and runs.started_at::date = d::date group by d order by d`, [rid])).rows;
     // An open drift: a submitted drift version, compared with the active trace.
     const drift = versions.find((v) => v.kind === 'drift' && v.state === 'submitted');
@@ -64,7 +66,7 @@ export function createApi(pool: pg.Pool): express.Router {
       const [nw, old] = await Promise.all([pool.query('select spec from rpa_versions where id = $1', [drift.id]), pool.query('select spec from rpa_versions where id = $1', [r.active_version_id])]);
       driftDiff = { versionId: drift.id, lines: lineDiff(specLines(old.rows[0]?.spec ?? {}), specLines(nw.rows[0].spec)) };
     }
-    res.json({ rpa: { id: r.id, name: r.name, site: r.site, owner: r.owner, destination: r.destination, schedule: r.schedule_label, activeVersionId: r.active_version_id, paused: !!r.paused_at, pausedBy: r.paused_by_name, pausedReason: r.paused_reason }, health, versions, runs: runs.slice(0, 10), tokens, drift: driftDiff });
+    res.json({ rpa: { id: r.id, ownerId: r.owner_user_id, name: r.name, site: r.site, owner: r.owner, destination: r.destination, schedule: r.schedule_label, activeVersionId: r.active_version_id, paused: !!r.paused_at, pausedBy: r.paused_by_name, pausedReason: r.paused_reason }, health, versions, runs: runs.slice(0, 10), tokens, drift: driftDiff });
   });
 
   api.get('/runs/:id', async (req, res) => {
@@ -89,8 +91,15 @@ export function createApi(pool: pg.Pool): express.Router {
     const v = (await pool.query('select v.*, r.name as rpa_name, r.destination, b.name as built_by_name from rpa_versions v join rpas r on r.id = v.rpa_id join users b on b.id = v.built_by where v.id = $1', [vid])).rows[0];
     if (!v) throw new HttpError(404, 'Version not found');
     const base = (await pool.query("select spec from rpa_versions where rpa_id = $1 and state in ('approved','retired') and n < $2 order by n desc limit 1", [v.rpa_id, v.n])).rows[0];
-    res.json({ version: v, diff: base ? lineDiff(specLines(base.spec), specLines(v.spec)) : specLines(v.spec).map((text) => ({ sign: '+' as const, text })), canDecide: req.user!.id !== v.built_by && ['approver', 'admin'].includes(req.user!.role) });
+    const job = (await pool.query('select id, trigger, status, error, run_id, created_at from run_jobs where version_id = $1 order by id desc limit 1', [vid])).rows[0] ?? null;
+    const dry = (await pool.query("select id, status, error, rows, duration_ms, started_at from runs where version_id = $1 and trigger = 'dry_run' order by id desc limit 1", [vid])).rows[0] ?? null;
+    const checks = dry ? (await pool.query('select label, passed from run_checks where run_id = $1 order by n', [dry.id])).rows : [];
+    res.json({ job, dryRun: dry, dryChecks: checks, version: v, diff: base ? lineDiff(specLines(base.spec), specLines(v.spec)) : specLines(v.spec).map((text) => ({ sign: '+' as const, text })), canDecide: req.user!.id !== v.built_by && ['approver', 'admin'].includes(req.user!.role) });
   });
+  api.post('/rpas', requireRole('builder', 'admin'), async (req, res) => res.status(201).json(await createDraft(pool, req.user!, req.body ?? {})));
+  api.post('/rpas/:id/versions', requireRole('builder', 'admin'), async (req, res) => res.status(201).json(await newVersion(pool, req.user!, id(req.params.id))));
+  api.put('/versions/:id/spec', requireRole('builder', 'admin'), async (req, res) => res.json(await editVersion(pool, req.user!, id(req.params.id), req.body ?? {})));
+  api.post('/versions/:id/dry-run', requireRole('builder', 'admin'), async (req, res) => res.status(202).json(await requestDryRun(pool, req.user!, id(req.params.id))));
   api.post('/versions/:id/submit', requireRole('builder', 'admin'), async (req, res) => res.json(await submitVersion(pool, id(req.params.id), req.user!)));
   api.post('/versions/:id/approve', requireRole('approver', 'admin'), async (req, res) => res.json(await decideVersion(pool, id(req.params.id), req.user!, 'approve', req.body?.reason)));
   api.post('/versions/:id/reject', requireRole('approver', 'admin'), async (req, res) => res.json(await decideVersion(pool, id(req.params.id), req.user!, 'reject', req.body?.reason)));

@@ -1,10 +1,10 @@
 import { useState } from 'react';
 import { api, useApi, type Me } from '../api';
-import { dur, num, short, when } from '../util';
+import { destLabel, dur, num, short, when } from '../util';
 import { Loading, STATUS_COLOR, STATUS_LABEL, StatusMark, type Status } from '../ui';
 
 interface Data {
-  rpa: { id: number; name: string; site: string; owner: string; destination: string; schedule: string; activeVersionId: number; paused: boolean; pausedBy: string | null; pausedReason: string | null };
+  rpa: { id: number; name: string; ownerId: number; site: string; owner: string; destination: string; schedule: string; activeVersionId: number; paused: boolean; pausedBy: string | null; pausedReason: string | null };
   health: { status: Status; reason: string };
   versions: { id: number; n: number; kind: string; state: string; spec_hash: string; decided_at: string | null; built_by: string; decided_by: string | null; submitted_at: string | null }[];
   runs: { id: number; started_at: string; trigger: string; path: string; drift: boolean; status: string; tokens: number; rows: number; duration_ms: number }[];
@@ -25,6 +25,7 @@ export function RpaDetail({ id, me }: { id: number; me: Me }) {
   const [pausing, setPausing] = useState(false), [reason, setReason] = useState(''), [msg, setMsg] = useState('');
   if (!data) return <Loading error={error} />;
   const { rpa, health, runs, versions, drift } = data;
+  const canEdit = ['builder', 'admin'].includes(me.role) && (me.role === 'admin' || me.id === rpa.ownerId);
   const canPause = ['operator', 'approver', 'admin'].includes(me.role);
   const act = async (path: string, body?: unknown) => { setMsg(''); try { await api(path, { method: 'POST', body }); setPausing(false); setReason(''); reload(); } catch (e) { setMsg((e as Error).message); throw e; } };
   const max = Math.max(1, ...data.tokens.map((t) => t.tokens));
@@ -35,9 +36,10 @@ export function RpaDetail({ id, me }: { id: number; me: Me }) {
           <a href="#/" style={{ fontSize: 14, textDecoration: 'none' }}>← Overview</a>
           <h1><StatusMark status={health.status} size={20} />{rpa.name}</h1>
           <p className="lede" style={{ maxWidth: 'none' }}>
-            <b style={{ color: STATUS_COLOR[health.status] }}>{STATUS_LABEL[health.status]}</b>: {health.reason}. {rpa.site} · owner {rpa.owner} · into <span className="mono">{rpa.destination}</span> · {rpa.schedule}
+            <b style={{ color: STATUS_COLOR[health.status] }}>{STATUS_LABEL[health.status]}</b>: {health.reason}. {rpa.site} · owner {rpa.owner} · into <span className="mono">{destLabel(rpa.destination)}</span> · {rpa.schedule}
           </p>
         </div>
+        {canEdit && <button className="btn" onClick={() => api<{ versionId: number }>(`/rpas/${id}/versions`, { method: 'POST' }).then((r) => { location.hash = `#/draft/${r.versionId}`; }, (e: Error) => setMsg(e.message))}>New version</button>}
         {canPause && (
           <div className="c-actions">
             {!rpa.paused && <button className="btn" onClick={() => act(`/rpas/${id}/run`).then(() => setMsg('Run queued. It appears below when a worker picks it up.'), () => {})}>Run now</button>}

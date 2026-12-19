@@ -1,5 +1,5 @@
 import { useApi } from '../api';
-import { dur, num, short, when } from '../util';
+import { destLabel, dur, num, short, when } from '../util';
 import { Loading } from '../ui';
 
 interface Data {
@@ -49,10 +49,10 @@ export function RunDetail({ id }: { id: number }) {
           <section aria-label="Checks"><h2 style={{ marginBottom: 6 }}>Checks</h2>
             <div className="rows">{checks.map((c) => <div className="r" key={c.n}><span style={{ color: 'var(--ink)' }}>{c.label}</span><span style={{ color: c.passed ? '#0B6B52' : '#B42318' }}>{c.passed ? 'Passed' : 'Failed'}</span></div>)}</div></section>
           <section aria-label="Delivery"><h2 style={{ marginBottom: 6 }}>Delivered</h2>
-            <div className="rows"><div className="r"><span>Destination</span><span className="mono" style={{ fontSize: 13 }}>{run.destination}</span></div><div className="r"><span>Rows</span><span className="mono" style={{ fontSize: 13 }}>{run.status === 'failed' ? 'none written' : num(run.rows)}</span></div><div className="r"><span>Lineage columns</span><span className="mono" style={{ fontSize: 13 }}>run_id, source_url, extracted_at</span></div></div></section>
+            <div className="rows"><div className="r"><span>Destination</span><span className="mono" style={{ fontSize: 13 }}>{destLabel(run.destination)}</span></div><div className="r"><span>Rows</span><span className="mono" style={{ fontSize: 13 }}>{run.status === 'failed' ? 'none written' : num(run.rows)}</span></div><div className="r"><span>Lineage columns</span><span className="mono" style={{ fontSize: 13 }}>run_id, source_url, extracted_at</span></div></div></section>
           <section aria-label="Audit events"><div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', marginBottom: 6 }}><h2>Audit events</h2><a href="#/audit" style={{ fontSize: 14, fontWeight: 600 }}>Open log</a></div>
             {audit.length === 0 && <p className="muted" style={{ fontSize: 14 }}>No audit events recorded for this run.</p>}
-            {audit.map((a) => <div key={a.seq} style={{ display: 'flex', gap: 12, padding: '8px 0', borderTop: '1px solid var(--line)', fontSize: 14 }}><span className="mono muted" style={{ fontSize: 12, width: 44, paddingTop: 2 }}>{new Date(a.ts).toLocaleTimeString('en-GB', { timeZone: 'Asia/Dubai', hour: '2-digit', minute: '2-digit' })}</span><span style={{ lineHeight: 1.4 }}>{a.event_type} · {a.detail}</span></div>)}
+            {audit.map((a) => <div key={a.seq} style={{ display: 'flex', gap: 12, padding: '8px 0', borderTop: '1px solid var(--line)', fontSize: 14 }}><span className="mono muted" style={{ fontSize: 12, width: 44, paddingTop: 2 }}>{new Date(a.ts).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' })}</span><span style={{ lineHeight: 1.4 }}>{a.event_type} · {a.detail}</span></div>)}
           </section>
         </aside>
       </div>

@@ -2,7 +2,8 @@ import { useEffect, useState } from 'react';
 import { api, getUserId, setUserId, type Me } from './api';
 import { Approvals, ApprovalReview } from './pages/Approvals';
 import { Audit } from './pages/Audit';
-import { Designer } from './pages/Designer';
+import { Draft } from './pages/Draft';
+import { NewRpa } from './pages/NewRpa';
 import { Overview } from './pages/Overview';
 import { Platform } from './pages/Platform';
 import { RpaDetail } from './pages/RpaDetail';
@@ -34,7 +35,7 @@ export default function Shell() {
   const switchUser = (id: number) => { setUserId(id); location.reload(); };
   const seg = path.split('/').filter(Boolean);
   const nav: [string, string, string][] = [['Overview', '#/', 'overview'], ['New RPA', '#/new', 'new'], ['Approvals', '#/approvals', 'approvals'], ['Audit', '#/audit', 'audit'], ['Platform', '#/platform', 'platform']];
-  const current = seg[0] === 'rpa' || seg[0] === 'run' || !seg[0] ? 'overview' : seg[0];
+  const current = ['rpa', 'run', 'draft'].includes(seg[0]) || !seg[0] ? 'overview' : seg[0];
 
   let page = <p>Page not found.</p>;
   if (me) {
@@ -44,7 +45,8 @@ export default function Shell() {
     else if (seg[0] === 'approvals') page = seg[1] ? <ApprovalReview id={Number(seg[1])} key={path} /> : <Approvals />;
     else if (seg[0] === 'audit') page = <Audit />;
     else if (seg[0] === 'platform') page = <Platform />;
-    else if (seg[0] === 'new') page = <Designer />;
+    else if (seg[0] === 'new') page = <NewRpa />;
+    else if (seg[0] === 'draft') page = seg[2] === 'edit' ? <NewRpa versionId={Number(seg[1])} key={path} /> : <Draft id={Number(seg[1])} me={me} key={path} />;
   }
 
   return (

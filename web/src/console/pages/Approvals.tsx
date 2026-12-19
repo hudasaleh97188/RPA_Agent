@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { api, useApi } from '../api';
-import { when } from '../util';
+import { destLabel, when } from '../util';
 import { Loading, Rows } from '../ui';
 
 interface Item { id: number; n: number; kind: string; impact_class: string; submitted_at: string; rpa_id: number; name: string; builder: string }
@@ -24,7 +24,7 @@ export function Approvals() {
 }
 
 interface Ver {
-  version: { id: number; rpa_id: number; n: number; kind: string; state: string; spec_hash: string; impact_class: string; impact: { affects?: string; personalData?: string }; sample: string[][]; rpa_name: string; destination: string; built_by_name: string; submitted_at: string };
+  version: { id: number; rpa_id: number; n: number; kind: string; state: string; spec_hash: string; impact_class: string; impact: { affects?: string; personalData?: string }; sample: string[][] | { columns: string[]; rows: string[][]; totalRows: number }; rpa_name: string; destination: string; built_by_name: string; submitted_at: string };
   diff: { sign: string; text: string }[];
   canDecide: boolean;
 }
@@ -58,12 +58,16 @@ export function ApprovalReview({ id }: { id: number }) {
           </section>
           <section aria-label="Sample output" style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
             <h2 className="rule">2 · Sample of the dry-run output</h2>
-            {v.sample.length === 0 ? <p className="lede">This version has no stored sample. A drift trace reuses the data the repaired run delivered; check that run.</p> :
-              <div className="tbl"><div style={{ minWidth: 560 }}>{v.sample.map((r, i) => <div className="tr" key={i} style={{ gridTemplateColumns: '2fr 1.3fr 90px 70px 1fr', fontSize: 14 }}>{r.map((c, j) => <span key={j} className={j === 2 || j === 4 ? 'mono' : ''}>{c}</span>)}</div>)}</div></div>}
+            {(() => {
+              const cols = Array.isArray(v.sample) ? null : v.sample.columns, rows = Array.isArray(v.sample) ? v.sample : v.sample.rows;
+              if (!rows.length) return <p className="lede">This version has no stored sample. A drift trace reuses the data the repaired run delivered; check that run.</p>;
+              const g = `repeat(${rows[0].length}, minmax(0,1fr))`;
+              return <div className="tbl"><div style={{ minWidth: 0 }}>{cols && <div className="tr h" style={{ gridTemplateColumns: g }}>{cols.map((c) => <span key={c}>{c}</span>)}</div>}{rows.map((r, i) => <div className="tr" key={i} style={{ gridTemplateColumns: g, fontSize: 14 }}>{r.map((c, j) => <span key={j} style={{ wordBreak: 'break-word' }}>{c}</span>)}</div>)}</div></div>;
+            })()}
           </section>
           <section style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit,minmax(min(280px,100%),1fr))', gap: 28 }}>
             <div><h2 className="rule" style={{ marginBottom: 8 }}>3 · Impact</h2><Rows items={[['Impact class', v.impact_class], ['Affects decisions about', v.impact.affects ?? '—'], ['Personal data', v.impact.personalData ?? '—']]} /></div>
-            <div><h2 className="rule" style={{ marginBottom: 8 }}>4 · Destination</h2><Rows items={[['Destination', v.destination], ['Write mode', 'Replace by run_id'], ['Extra columns', 'run_id, source_url, extracted_at']]} /></div>
+            <div><h2 className="rule" style={{ marginBottom: 8 }}>4 · Destination</h2><Rows items={[['Destination', destLabel(v.destination)], ['Write mode', 'Replace by run_id'], ['Extra columns', 'run_id, source_url, extracted_at']]} /></div>
           </section>
         </div>
         <form className="card" style={{ flex: '1 1 300px', minWidth: 0 }} onSubmit={(e) => e.preventDefault()} aria-label="Decision">

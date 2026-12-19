@@ -31,7 +31,7 @@ const site = http.createServer((_req, res) => {
   res.end(template.replace('__VERSION__', String(version)));
 });
 
-const USER = 'analyst@adafsa.test';
+const USER = 'analyst@example.test';
 const PASS = 'Corr3ct-Horse!';
 const creds = { username: USER, password: PASS };
 const SCHEMA = { filters: { region: '', commodity: '' }, rows: [{ month: '', region: '', commodity: '', price: 0 }] };

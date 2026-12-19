@@ -1,3 +1,5 @@
+import { appTimezone, dayKey, nextDaily } from './tz.js';
+
 export type Status = 'healthy' | 'degraded' | 'failing' | 'paused';
 export interface RunLite { status: 'success' | 'failed'; drift: boolean; startedAt: Date; rows: number }
 export interface HealthInput { paused: boolean; scheduleHours: number; runs: RunLite[]; now: Date }
@@ -24,18 +26,14 @@ export function computeHealth({ paused, scheduleHours, runs, now }: HealthInput)
 export function dailyStrip(runs: RunLite[], now: Date, days = 30): string[] {
   const out: string[] = [];
   for (let i = days - 1; i >= 0; i--) {
-    const day = new Date(now.getTime() - i * 864e5).toISOString().slice(0, 10);
-    const r = runs.find((x) => x.startedAt.toISOString().slice(0, 10) === day);
+    const day = dayKey(new Date(now.getTime() - i * 864e5));
+    const r = runs.find((x) => dayKey(x.startedAt) === day);
     out.push(!r ? 'x' : r.status === 'failed' ? 'f' : r.drift ? 'd' : 'r');
   }
   return out;
 }
 
-/** Next scheduled run for an "HH:MM" Asia/Dubai (UTC+4, no DST) daily schedule. */
-export function nextRun(time: string | null, now: Date): Date | null {
-  if (!time) return null;
-  const [h, m] = time.split(':').map(Number);
-  const n = new Date(now.getTime() + 4 * 36e5);
-  const t = Date.UTC(n.getUTCFullYear(), n.getUTCMonth(), n.getUTCDate(), h, m) - 4 * 36e5;
-  return new Date(t > now.getTime() ? t : t + 864e5);
+/** Next scheduled run for a daily "HH:MM" schedule in the app time zone. */
+export function nextRun(time: string | null, now: Date, tz = appTimezone()): Date | null {
+  return time ? nextDaily(time, now, tz) : null;
 }

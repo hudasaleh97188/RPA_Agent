@@ -12,7 +12,7 @@ const pool = createPool(process.env.TEST_DATABASE_URL || 'postgres://rpa:rpa@loc
 const U = async (name: string): Promise<User> => (await pool.query('select id, name, email, role from users where name = $1', [name])).rows[0];
 
 before(async () => {
-  await pool.query('drop schema public cascade; create schema public');
+  await pool.query('drop schema if exists output cascade; drop schema public cascade; create schema public');
   await migrate(pool);
   await seed(pool);
 });
@@ -47,7 +47,7 @@ describe('audit log', () => {
 
   test('concurrent appends keep one linear chain', async () => {
     // restore seq 5 by rebuilding from a clean schema, then hammer the log
-    await pool.query('drop schema public cascade; create schema public');
+    await pool.query('drop schema if exists output cascade; drop schema public cascade; create schema public');
     await migrate(pool); await seed(pool);
     await Promise.all(Array.from({ length: 20 }, (_, i) => withTx(pool, (c) => appendAudit(c, { actor: 't', eventType: 'test', subject: `e${i}` }))));
     const r = await verifyChain(pool);
@@ -128,10 +128,16 @@ describe('health rules', () => {
     const s = dailyStrip([run(2, { drift: true }), run(26, { status: 'failed' })], now, 4);
     assert.deepEqual(s, ['x', 'x', 'f', 'd']);
   });
-  test('next run is tomorrow once today has passed (Asia/Dubai)', () => {
-    assert.equal(nextRun('06:00', now)!.toISOString(), '2026-12-17T02:00:00.000Z');
-    assert.equal(nextRun('23:00', now)!.toISOString(), '2026-12-16T19:00:00.000Z');
+  test('next run is tomorrow once today has passed, in the given time zone', () => {
+    assert.equal(nextRun('06:00', now, 'UTC')!.toISOString(), '2026-12-17T06:00:00.000Z');
+    assert.equal(nextRun('23:00', now, 'UTC')!.toISOString(), '2026-12-16T23:00:00.000Z');
+    assert.equal(nextRun('06:00', now, 'Asia/Kolkata')!.toISOString(), '2026-12-17T00:30:00.000Z');
     assert.equal(nextRun(null, now), null);
+  });
+  test('daylight saving: 06:00 in Berlin is 05:00 UTC in winter and 04:00 UTC in summer', () => {
+    assert.equal(nextRun('06:00', new Date('2026-01-10T12:00:00Z'), 'Europe/Berlin')!.toISOString(), '2026-01-11T05:00:00.000Z');
+    assert.equal(nextRun('06:00', new Date('2026-07-10T12:00:00Z'), 'Europe/Berlin')!.toISOString(), '2026-07-11T04:00:00.000Z');
+    assert.equal(nextRun('02:30', new Date('2026-03-28T12:00:00Z'), 'Europe/Berlin')!.toISOString().slice(0, 10), '2026-03-29');
   });
 });
 
