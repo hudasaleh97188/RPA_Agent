@@ -112,6 +112,8 @@ export async function runAgent(input: RunInput, emit: (e: AgentEvent) => void, s
       { role: 'user', content: userPrompt(input) },
     ];
     const calls: Array<TraceStep & { output: string; isError: boolean }> = [];
+    /** What the last successful browser_eval returned; submit_result {use_last_eval} sends it unchanged. */
+    let lastEval: unknown;
 
     let usedModel = model;
     let nudges = 0;
@@ -161,6 +163,17 @@ export async function runAgent(input: RunInput, emit: (e: AgentEvent) => void, s
 
         if (name === SUBMIT) {
           let data = args.result;
+          if (args.use_last_eval === true || (data === undefined && lastEval !== undefined)) {
+            // Take the data straight from the page instead of letting the model retype it: retyping is slow on
+            // small models and is where they miscopy values.
+            if (lastEval === undefined) {
+              const text = `There is no successful browser_eval result to submit yet. Run one, or pass "result".`;
+              emit({ type: 'tool_result', step, name, text, isError: true });
+              messages.push({ role: 'tool', tool_call_id: call.id, content: text });
+              continue;
+            }
+            data = lastEval;
+          }
           if (typeof data === 'string') data = extractJson(data) ?? data;
           const errors = validate(data);
           if (errors) {
@@ -180,6 +193,10 @@ export async function runAgent(input: RunInput, emit: (e: AgentEvent) => void, s
         const out = await browser.call(name, browser.setSecrets ? args : substituteSecrets(args, creds));
         const clean = redact(out.text, secrets);
         calls.push({ name, args, output: clean, isError: out.isError });
+        if (EVAL_TOOLS.has(name) && !out.isError) {
+          const parsed = parseToolJson(clean);
+          if (parsed !== undefined) lastEval = parsed;
+        }
         const safe = truncate(clean);
         emit({ type: 'tool_result', step, name, text: safe, isError: out.isError });
         messages.push({ role: 'tool', tool_call_id: call.id, content: safe });
@@ -272,8 +289,17 @@ export function buildTools(browserTools: BrowserTool[], schema: unknown): ToolDe
       function: {
         name: SUBMIT,
         description:
-          'Submit the final extracted data. Call this exactly once, when you have everything. `result` MUST match the required output schema.',
-        parameters: { type: 'object', properties: { result: schema }, required: ['result'] },
+          'Submit the final extracted data. Call this exactly once, when you have everything. Either pass `result` (MUST match the required output schema) or set `use_last_eval: true` to submit what your last browser_eval returned.',
+        parameters: {
+          type: 'object',
+          properties: {
+            result: schema,
+            use_last_eval: {
+              type: 'boolean',
+              description: 'true = submit exactly what your last browser_eval returned, instead of retyping it in "result". Preferred for tables and lists.',
+            },
+          },
+        },
       },
     },
     {
@@ -320,8 +346,8 @@ export function systemPrompt(schema: unknown, hasCreds: boolean, backend: Backen
     '- Close cookie banners or popups if they block you. Paginate or scroll if the data requires it.',
     '- Only extract data you actually saw on the page. Never invent values; use null or empty values when the schema allows it.',
     canReplay
-      ? '- For tables and lists, extract with ONE JavaScript eval call that returns JSON exactly matching the schema, then submit that same JSON unchanged. This lets the next run replay without an LLM.'
-      : '',
+      ? '- For tables and lists, extract with ONE JavaScript eval call that returns JSON exactly matching the schema, then call ' + SUBMIT + ' with { "use_last_eval": true } instead of retyping the data. This is faster, avoids copying mistakes and lets the next run replay without an LLM.'
+      : '- For tables and lists, prefer one JavaScript eval call that returns JSON matching the schema, then call ' + SUBMIT + ' with { "use_last_eval": true }.',
     `- When done, call ${SUBMIT} with { "result": <data> }. If the task is impossible, call ${GIVE_UP}.`,
     '- Be efficient: do not repeat identical actions.',
     hasCreds

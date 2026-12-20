@@ -182,6 +182,7 @@ It is free, maintained by Microsoft and built for LLMs, it works from accessibil
 | `IGNORE_HTTPS_ERRORS` | `false` | Accept self-signed certificates |
 | `BROWSER_NO_SANDBOX` | `false` | Needed when running as root, e.g. in Docker |
 | `OPENROUTER_BASE_URL` | `https://openrouter.ai/api/v1` | Point at any OpenAI-compatible endpoint |
+| `LLM_TIMEOUT_MS` | `1800000` (30 min) | How long one LLM request may take. Timeouts are not retried |
 | `BROWSER_BACKEND` | `mcp-curated` | `mcp-full`, `mcp-curated`, `mcp-minimal`, `agent-browser` or `stagehand` |
 | `RPA_REPLAY` | `on` | `off` disables record and replay |
 | `RPA_CACHE_DIR` | `.rpa-cache/replays` | Where replay traces are stored |
@@ -189,6 +190,33 @@ It is free, maintained by Microsoft and built for LLMs, it works from accessibil
 | `STAGEHAND_MODEL` | `openai/openai/gpt-4.1-mini` | Stagehand strips the first `openai/`, so this sends `openai/gpt-4.1-mini` to OpenRouter |
 | `STAGEHAND_BASE_URL` / `STAGEHAND_API_KEY` | OpenRouter values | Any OpenAI-compatible endpoint for Stagehand's own LLM |
 | `STAGEHAND_CACHE_DIR` | `.rpa-cache/stagehand` | Stagehand action cache |
+
+## Running with a local open-weight model
+
+Any OpenAI-compatible server works, so you can keep page content on your own machine with [Ollama](https://ollama.com):
+
+```bash
+ollama pull qwen2.5:7b-instruct
+# .env
+OPENROUTER_BASE_URL=http://127.0.0.1:11434/v1
+OPENROUTER_API_KEY=local            # any non-empty value; Ollama ignores it
+OPENROUTER_MODEL=qwen2.5:7b-instruct
+NO_PROXY=localhost,127.0.0.1        # only if you use an HTTP proxy
+```
+
+Use an instruct (non-thinking) model: thinking models such as `qwen3:4b` write about 2,000 hidden tokens per step, which takes minutes on a CPU. Because scheduled runs replay without the LLM, a slow local model mostly costs time on the first run, dry runs and drift, not on every run.
+
+Measured on a 4 vCPU / 16 GB machine with no GPU, on the benchmark page (`server/bench/site`, 24 monthly rows):
+
+| Model (Ollama, CPU) | Time | Outcome |
+| --- | --- | --- |
+| `qwen3:4b` (thinking) | over 10 min on step 1 | Stopped: ~2,000 hidden tokens per step at ~6 tokens/s |
+| `qwen3:4b-instruct` | 2 min | Gave up after the cookie banner: never opened the Monthly tab (did not invent data) |
+| `qwen2.5:7b-instruct` | 20 min | Navigated correctly and its eval read the page correctly, but it retyped 2,900 tokens of JSON into the answer: added the 10 yearly rows and miscopied values in 3 monthly rows |
+
+Conclusion: a CPU-only 4–8B model can drive the browser, but it is not reliable enough to build RPAs unattended. Use a hosted model, or a GPU with a 14B+ model, for designing and drift repair. The dry run, its sample and the second-person approval exist to catch exactly these mistakes before anything is scheduled.
+
+`submit_result` now accepts `{ "use_last_eval": true }`, which submits what the last `browser_eval` returned without the model retyping it: no copying mistakes, far fewer output tokens, and the run is always recorded for replay.
 
 ## Tips for free models
 
