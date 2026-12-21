@@ -100,3 +100,64 @@ test('use_last_eval before any eval is refused and the model can recover', { tim
   assert.deepEqual(out, EXPECTED);
   assert.ok(events.some((e) => e.type === 'tool_result' && e.isError && /no successful browser_eval/.test(e.text ?? '')));
 });
+
+test('a bare-array eval written with top-level return fits { rows }, is recorded and replays', { timeout: 120_000 }, async () => {
+  const { runAgent } = await import('../src/agent.js');
+  const saved: Trace[] = [];
+  const traces: TraceStore = { load: async (k) => saved.find((t) => t.key === k) ?? null, save: async (t) => void saved.push(t), delete: async () => {} };
+  const body = `const out = []; for (const tr of document.querySelectorAll('#p tr')) out.push({ item: tr.cells[0].textContent, price: +tr.cells[1].textContent }); return out;`;
+  const input = { url: `${siteUrl}/`, outputSchema: { rows: [{ item: '', price: 0 }] }, instructions: 'Every row, bare array.', backend: 'agent-browser' as const, traces };
+  script = [
+    { name: 'browser_navigate', args: { url: `${siteUrl}/` } },
+    { name: 'browser_eval', args: { script: body } },
+    { name: 'submit_result', args: { use_last_eval: true } },
+  ];
+  llmCalls = 0;
+  assert.deepEqual(await runAgent(input, () => {}), EXPECTED);
+  assert.equal(llmCalls, 3, 'no retry of the eval, no retyping');
+  assert.equal(saved.length, 1);
+  llmCalls = 0;
+  assert.deepEqual(await runAgent(input, () => {}), EXPECTED);
+  assert.equal(llmCalls, 0, 'replayed with no LLM call');
+});
+
+test('a hand-typed result is held while the model is asked once for an eval, then recorded', { timeout: 120_000 }, async () => {
+  const { runAgent } = await import('../src/agent.js');
+  const saved: Trace[] = [];
+  const traces: TraceStore = { load: async (k) => saved.find((t) => t.key === k) ?? null, save: async (t) => void saved.push(t), delete: async () => {} };
+  const input = { url: `${siteUrl}/`, outputSchema: { rows: [{ item: '', price: 0 }] }, instructions: 'Typed first.', backend: 'agent-browser' as const, traces };
+  script = [
+    { name: 'browser_navigate', args: { url: `${siteUrl}/` } },
+    { name: 'submit_result', args: { result: EXPECTED } },
+    { name: 'browser_eval', args: { script: `(${SCRIPT})()` } },
+    { name: 'submit_result', args: { use_last_eval: true } },
+  ];
+  llmCalls = 0;
+  assert.deepEqual(await runAgent(input, () => {}), EXPECTED);
+  assert.equal(llmCalls, 4);
+  assert.equal(saved.length, 1, 'recorded after the eval');
+});
+
+test('a model that cannot eval keeps its hand-typed result (never worse than before)', { timeout: 120_000 }, async () => {
+  const { runAgent } = await import('../src/agent.js');
+  const saved: Trace[] = [];
+  const traces: TraceStore = { load: async () => null, save: async (t) => void saved.push(t), delete: async () => {} };
+  const input = { url: `${siteUrl}/`, outputSchema: { rows: [{ item: '', price: 0 }] }, instructions: 'Typed twice.', backend: 'agent-browser' as const, traces };
+  script = [
+    { name: 'browser_navigate', args: { url: `${siteUrl}/` } },
+    { name: 'submit_result', args: { result: EXPECTED } },
+    { name: 'give_up', args: { reason: 'cannot write scripts' } },
+  ];
+  llmCalls = 0;
+  assert.deepEqual(await runAgent(input, () => {}), EXPECTED);
+  assert.equal(saved.length, 0, 'nothing to replay');
+
+  script = [
+    { name: 'browser_navigate', args: { url: `${siteUrl}/` } },
+    { name: 'submit_result', args: { result: EXPECTED } },
+    { name: 'submit_result', args: { result: EXPECTED } },
+  ];
+  llmCalls = 0;
+  assert.deepEqual(await runAgent(input, () => {}), EXPECTED);
+  assert.equal(llmCalls, 3);
+});

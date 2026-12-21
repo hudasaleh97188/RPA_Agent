@@ -1,8 +1,8 @@
 import { createBackend, isBackendName, type BackendName, type BrowserBackend, type BrowserTool } from './backends/index.js';
 import { chat, type ChatMessage, type ToolDef } from './llm.js';
 import { runChecks, type Check } from './checks.js';
-import { buildTrace, fileTraceStore, parseToolJson, resolveLocator, traceKey, type Trace, type TraceStep, type TraceStore } from './replay.js';
-import { makeValidator, toJsonSchema } from './schema.js';
+import { buildTrace, canonical, fileTraceStore, parseToolJson, resolveLocator, traceKey, type Trace, type TraceStep, type TraceStore } from './replay.js';
+import { fitToSchema, makeValidator, toJsonSchema } from './schema.js';
 
 export interface RunInput {
   url: string;
@@ -61,6 +61,7 @@ export async function runAgent(input: RunInput, emit: (e: AgentEvent) => void, s
   const schema = toJsonSchema(input.outputSchema);
   const validateSchema = makeValidator(schema);
   const validate = (d: unknown) => validateSchema(d) ?? runChecks(d, input.checks);
+  const fit = (d: unknown) => fitToSchema(d, schema);
   const model = input.model?.trim() || process.env.OPENROUTER_MODEL || 'openrouter/free';
   const maxSteps = input.maxSteps || Number(process.env.MAX_STEPS) || 40;
   const backendName = resolveBackend(input.backend);
@@ -88,7 +89,7 @@ export async function runAgent(input: RunInput, emit: (e: AgentEvent) => void, s
     const trace = await traces.load(key);
     if (trace) {
       emit({ type: 'status', message: `Replaying ${trace.steps.length + 1} recorded steps with no LLM…` });
-      const data = await replay(trace, backendName, creds, validate, secrets, emit);
+      const data = await replay(trace, backendName, creds, validate, fit, secrets, emit);
       if (data !== undefined) {
         usage.replayed = true;
         emit({ type: 'result', data, model: 'none (replay)', steps: 0, usage });
@@ -114,6 +115,8 @@ export async function runAgent(input: RunInput, emit: (e: AgentEvent) => void, s
     const calls: Array<TraceStep & { output: string; isError: boolean }> = [];
     /** What the last successful browser_eval returned; submit_result {use_last_eval} sends it unchanged. */
     let lastEval: unknown;
+    /** A valid result the model typed by hand, held while it is asked once to extract it with browser_eval. */
+    let provisional: { data: unknown } | undefined;
 
     let usedModel = model;
     let nudges = 0;
@@ -140,6 +143,7 @@ export async function runAgent(input: RunInput, emit: (e: AgentEvent) => void, s
         if (parsed !== undefined && validate(parsed) === null) {
           return await finish(parsed, step);
         }
+        if (++nudges > 3 && provisional) return await finish(provisional.data, step);
         if (++nudges > 3) throw new Error('The model stopped calling tools. Try again or pick a different model.');
         messages.push({
           role: 'user',
@@ -180,6 +184,16 @@ export async function runAgent(input: RunInput, emit: (e: AgentEvent) => void, s
             const text = `Result does not match the schema or the checks:\n${errors}\nFix it and call ${SUBMIT} again.`;
             emit({ type: 'tool_result', step, name, text, isError: true });
             messages.push({ role: 'tool', tool_call_id: call.id, content: text });
+          } else if (canReplay && !provisional && (lastEval === undefined || canonical(data) !== canonical(lastEval))) {
+            // Typed by hand, so nothing deterministic to replay: every scheduled run would need the LLM.
+            // Ask once for an eval; if the model cannot, the held result is used, so this never makes a run worse.
+            provisional = { data };
+            const text =
+              `Result is valid and held. To let this job run next time without an LLM, extract the same data with ONE browser_eval ` +
+              `that returns JSON in the schema's shape, then call ${SUBMIT} with { "use_last_eval": true }. ` +
+              `If you cannot, call ${SUBMIT} again with the same result.`;
+            emit({ type: 'tool_result', step, name, text, isError: false });
+            messages.push({ role: 'tool', tool_call_id: call.id, content: text });
           } else {
             final = { data };
             messages.push({ role: 'tool', tool_call_id: call.id, content: 'Accepted.' });
@@ -187,6 +201,7 @@ export async function runAgent(input: RunInput, emit: (e: AgentEvent) => void, s
           continue;
         }
         if (name === GIVE_UP) {
+          if (provisional) return await finish(provisional.data, step);
           throw new Error(`Agent gave up: ${String(args.reason ?? 'no reason given')}`);
         }
 
@@ -195,7 +210,7 @@ export async function runAgent(input: RunInput, emit: (e: AgentEvent) => void, s
         calls.push({ name, args, output: clean, isError: out.isError });
         if (EVAL_TOOLS.has(name) && !out.isError) {
           const parsed = parseToolJson(clean);
-          if (parsed !== undefined) lastEval = parsed;
+          if (parsed !== undefined) lastEval = fit(parsed);
         }
         const safe = truncate(clean);
         emit({ type: 'tool_result', step, name, text: safe, isError: out.isError });
@@ -204,6 +219,7 @@ export async function runAgent(input: RunInput, emit: (e: AgentEvent) => void, s
 
       if (final) return await finish(final.data, step);
     }
+    if (provisional) return await finish(provisional.data, maxSteps);
     throw new Error(`Reached the step limit (${maxSteps}) without a result.`);
 
     async function finish(data: unknown, steps: number): Promise<unknown> {
@@ -214,7 +230,7 @@ export async function runAgent(input: RunInput, emit: (e: AgentEvent) => void, s
       }
       usage.totalTokens = usage.promptTokens + usage.completionTokens + usage.innerPromptTokens + usage.innerCompletionTokens;
       if (canReplay) {
-        const trace = buildTrace({ key, backend: backendName, url: input.url }, calls, data);
+        const trace = buildTrace({ key, backend: backendName, url: input.url }, calls, data, fit);
         if (trace) {
           await traces.save(trace);
           emit({ type: 'status', message: 'Recorded this run: the next identical run replays with no LLM.' });
@@ -233,6 +249,7 @@ async function replay(
   backendName: BackendName,
   creds: NonNullable<RunInput['credentials']>,
   validate: (d: unknown) => string | null,
+  fit: (d: unknown) => unknown,
   secrets: Array<[string, string]>,
   emit: (e: AgentEvent) => void,
 ): Promise<unknown> {
@@ -260,7 +277,8 @@ async function replay(
         return undefined;
       }
       if (s === trace.extract) {
-        const data = parseToolJson(out.text);
+        const parsed = parseToolJson(out.text);
+        const data = parsed === undefined ? undefined : fit(parsed);
         const problem = data === undefined ? 'no JSON returned' : (validate(data) ?? (isEmpty(data) ? 'empty result' : null));
         if (problem) {
           emit({ type: 'status', message: `Replay result rejected: ${problem}` });

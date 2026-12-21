@@ -84,7 +84,7 @@ export class AgentBrowserBackend implements BrowserBackend {
         case 'browser_select':
           return ok(await this.actThenDelta(['select', ref(s('ref')), '--', s('value')]));
         case 'browser_eval':
-          return ok(compactJson(await this.run(['eval', s('script')])));
+          return ok(compactJson(await this.evalScript(s('script'))));
         default:
           return { text: `Unknown tool ${name}`, isError: true };
       }
@@ -122,6 +122,19 @@ export class AgentBrowserBackend implements BrowserBackend {
     if (res !== 'ok') return { text: `Secure fill refused: ${res}`, isError: true };
     const delta = await this.run(['snapshot', '-i', '-c', '--delta']);
     return { text: `✓ Filled securely\n${delta.trim()}`, isError: false };
+  }
+
+  /**
+   * agent-browser evaluates an expression. Models often write a function body with `return` instead, so a script
+   * rejected for that runs again wrapped in a function. Same input, same result, so replays behave the same.
+   */
+  private async evalScript(script: string): Promise<string> {
+    try {
+      return await this.run(['eval', script]);
+    } catch (err) {
+      if (!/Illegal return statement/.test((err as Error).message)) throw err;
+      return await this.run(['eval', `(() => {\n${script}\n})()`]);
+    }
   }
 
   private async actThenDelta(cmd: string[]): Promise<string> {

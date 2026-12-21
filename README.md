@@ -193,6 +193,26 @@ Switching the default does not disturb existing RPAs. A replay trace only matche
 | `STAGEHAND_BASE_URL` / `STAGEHAND_API_KEY` | OpenRouter values | Any OpenAI-compatible endpoint for Stagehand's own LLM |
 | `STAGEHAND_CACHE_DIR` | `.rpa-cache/stagehand` | Stagehand action cache |
 
+## Tested with a hosted model (OpenRouter)
+
+21 Dec 2026, `agent-browser`, free OpenRouter model `nvidia/nemotron-3.5-super-vl:free`, on the two test pages:
+
+| Task | Run | Result | Time | Tokens |
+| --- | --- | --- | ---: | ---: |
+| Cookie banner → Monthly tab → 24 rows | 1 (LLM) | 24/24 rows exact | 1 m 55 s | 22,299 |
+| same | 2 (LLM, extracted by eval and recorded) | 24/24 exact | 43 s | 34,596 |
+| same | 3 (replay) | 24/24 exact | 2.3 s | 0 |
+| Sign in → Region GCC, Wheat → rows, with checks | 1 (LLM, recorded) | 6/6 rows exact, checks passed | 53 s | 33,718 |
+| same | 2 (replay) | 6/6 exact | 3.0 s | 0 |
+
+The password never appeared in the logs, the output or the saved trace. Free models are often rate-limited (`429`) or unavailable: `z-ai/glm-5.3:free` and Gemma 4 were rate-limited during the test, so pin a model that answers, or add credits.
+
+These runs led to three fixes that make a run replayable more often:
+
+- A bare array of rows from an eval fits a `{ rows: [...] }` schema (`fitToSchema`), also on replay.
+- On agent-browser, an eval script written with a top-level `return` is run again wrapped in a function.
+- A result the model typed by hand is held, and the model is asked once to extract it with `browser_eval` and `use_last_eval`. If it cannot, the typed result is used, so a run is never worse.
+
 ## Running with a local open-weight model
 
 Any OpenAI-compatible server works, so you can keep page content on your own machine with [Ollama](https://ollama.com):

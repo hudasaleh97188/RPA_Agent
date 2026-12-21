@@ -82,12 +82,15 @@ export function buildTrace(
   meta: { key: string; backend: string; url: string },
   calls: Array<TraceStep & { output: string; isError: boolean }>,
   submitted: unknown,
+  /** The same shape fix the run applied to eval results (see fitToSchema). */
+  fit: (d: unknown) => unknown = (d) => d,
 ): Trace | null {
   const want = canonical(submitted);
   for (let i = calls.length - 1; i >= 0; i--) {
     const c = calls[i];
     if (!EVAL_TOOLS.has(c.name) || c.isError) continue;
-    if (canonical(parseToolJson(c.output)) !== want) continue;
+    const parsed = parseToolJson(c.output);
+    if (parsed === undefined || canonical(fit(parsed)) !== want) continue;
     const steps: TraceStep[] = [];
     for (let j = 0; j < i; j++) {
       const s = calls[j];
@@ -169,7 +172,7 @@ export function parseToolJson(text: string): unknown {
   return undefined;
 }
 
-function canonical(v: unknown): string {
+export function canonical(v: unknown): string {
   return JSON.stringify(v, (_k, val) =>
     val && typeof val === 'object' && !Array.isArray(val)
       ? Object.fromEntries(Object.entries(val).sort(([a], [b]) => a.localeCompare(b)))
