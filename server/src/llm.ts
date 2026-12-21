@@ -1,4 +1,12 @@
 /** Minimal OpenRouter (OpenAI-compatible) chat completions client with tool calling. */
+import { EnvHttpProxyAgent, fetch } from 'undici';
+
+/**
+ * How long one LLM request may take before we give up. Node's built-in fetch stops waiting for response
+ * headers after 5 minutes, which a local open-weight model on a CPU can exceed when it writes a long answer.
+ */
+const TIMEOUT_MS = Number(process.env.LLM_TIMEOUT_MS) || 30 * 60_000;
+const dispatcher = new EnvHttpProxyAgent({ headersTimeout: TIMEOUT_MS, bodyTimeout: TIMEOUT_MS });
 
 export interface ToolCall {
   id: string;
@@ -16,9 +24,17 @@ export interface ToolDef {
   function: { name: string; description: string; parameters: Record<string, unknown> };
 }
 
+export interface Usage {
+  promptTokens: number;
+  completionTokens: number;
+  /** USD, when the provider reports it (OpenRouter does). */
+  cost?: number;
+}
+
 export interface ChatResult {
   message: { content: string | null; tool_calls?: ToolCall[] };
   model: string;
+  usage: Usage;
 }
 
 const ENDPOINT = `${process.env.OPENROUTER_BASE_URL || 'https://openrouter.ai/api/v1'}/chat/completions`;
@@ -44,9 +60,10 @@ export async function chat(opts: {
   let lastError: Error | undefined;
   for (let attempt = 0; attempt < 5; attempt++) {
     if (attempt > 0) await sleep(2000 * 2 ** (attempt - 1), opts.signal);
-    let res: Response;
+    let res: Awaited<ReturnType<typeof fetch>>;
     try {
       res = await fetch(ENDPOINT, {
+        dispatcher,
         method: 'POST',
         signal: opts.signal,
         headers: {
@@ -59,6 +76,10 @@ export async function chat(opts: {
       });
     } catch (err) {
       if (opts.signal?.aborted) throw err;
+      const code = (err as { cause?: { code?: string } }).cause?.code ?? (err as { code?: string }).code;
+      // A timed-out request would only time out again: fail now instead of waiting through every retry.
+      if (code === 'UND_ERR_HEADERS_TIMEOUT' || code === 'UND_ERR_BODY_TIMEOUT')
+        throw new Error(`LLM request timed out after ${Math.round(TIMEOUT_MS / 1000)} s (raise LLM_TIMEOUT_MS for slow local models)`);
       lastError = err as Error;
       continue;
     }
@@ -78,7 +99,12 @@ export async function chat(opts: {
       lastError = new Error(`OpenRouter returned no choices: ${text.slice(0, 300)}`);
       continue;
     }
-    return { message, model: json.model ?? opts.model };
+    const u = json.usage ?? {};
+    return {
+      message,
+      model: json.model ?? opts.model,
+      usage: { promptTokens: u.prompt_tokens ?? 0, completionTokens: u.completion_tokens ?? 0, cost: u.cost },
+    };
   }
   throw lastError ?? new Error('OpenRouter request failed');
 }
