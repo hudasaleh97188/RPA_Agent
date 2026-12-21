@@ -12,7 +12,7 @@ export interface RunInput {
   credentials?: { username?: string; password?: string; loginUrl?: string };
   model?: string;
   maxSteps?: number;
-  /** Browser backend. Default: BROWSER_BACKEND env, else mcp-curated. */
+  /** Browser backend. Default: BROWSER_BACKEND env, else agent-browser. */
   backend?: BackendName;
   /** Replay a recorded run with no LLM when possible. Default: on, unless RPA_REPLAY=off. */
   replay?: boolean;
@@ -54,7 +54,7 @@ const EVAL_TOOLS = new Set(['browser_evaluate', 'browser_eval']);
 export function resolveBackend(name?: unknown): BackendName {
   if (isBackendName(name)) return name;
   if (isBackendName(process.env.BROWSER_BACKEND)) return process.env.BROWSER_BACKEND;
-  return 'mcp-curated';
+  return 'agent-browser';
 }
 
 export async function runAgent(input: RunInput, emit: (e: AgentEvent) => void, signal?: AbortSignal): Promise<unknown> {
@@ -336,7 +336,7 @@ function mcpHints(): string[] {
   ];
 }
 
-export function systemPrompt(schema: unknown, hasCreds: boolean, backend: BackendName = 'mcp-curated', canReplay = false, checks?: Check[]): string {
+export function systemPrompt(schema: unknown, hasCreds: boolean, backend: BackendName = 'agent-browser', canReplay = false, checks?: Check[]): string {
   return [
     'You are an RPA (robotic process automation) agent that controls a real web browser through tools.',
     'Your job: navigate the website, perform any steps needed, and extract data that matches the required output schema.',

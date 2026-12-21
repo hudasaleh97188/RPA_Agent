@@ -289,7 +289,7 @@ export default function App() {
               Browser backend
               <small>Changes how many tokens each run costs. See the README benchmark.</small>
               <select value={form.backend} onChange={set('backend')}>
-                <option value="">Server default ({health?.backend ?? 'mcp-curated'})</option>
+                <option value="">Server default ({health?.backend ?? 'agent-browser'})</option>
                 {(health?.backends ?? []).map((b) => (
                   <option key={b} value={b}>
                     {b}

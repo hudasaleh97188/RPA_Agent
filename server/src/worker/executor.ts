@@ -3,6 +3,7 @@ import { runAgent as realRunAgent, type AgentEvent, type RunInput } from '../age
 import { runChecks, type Check } from '../checks.js';
 import type { Trace, TraceStore } from '../replay.js';
 import { canonical } from '../audit.js';
+import { isBackendName } from '../backends/index.js';
 
 export interface StepRec { how: 'replay' | 'llm'; call: string; result: string; status: 'ok' | 'failed'; durationMs: number }
 export interface ExecResult {
@@ -62,6 +63,15 @@ export function credentialsFor(ref: string | undefined, env = process.env) {
   return username || password ? { username, password } : undefined;
 }
 
+/**
+ * A replay trace only matches the backend that recorded it. So a version keeps the backend of its approved
+ * trace, and changing the default backend never turns existing RPAs into drift.
+ */
+export function backendFor(spec: Spec, baseline: Trace | null | undefined): RunInput['backend'] {
+  if (spec.backend) return spec.backend;
+  return baseline && isBackendName(baseline.backend) ? baseline.backend : undefined;
+}
+
 /** Runs the real browser agent: replays the approved trace with no LLM, and falls back to the LLM when the site changed. */
 export class AgentExecutor implements Executor {
   constructor(private runAgent: typeof realRunAgent = realRunAgent) {}
@@ -93,7 +103,7 @@ export class AgentExecutor implements Executor {
     const off = (e: AgentEvent) => { emit(e); if (e.type === 'result') usage = e.usage; };
     try {
       const data = await this.runAgent({
-        url: spec.start_url, outputSchema: spec.output_schema, instructions: spec.instructions, checks: spec.check_defs, backend: spec.backend,
+        url: spec.start_url, outputSchema: spec.output_schema, instructions: spec.instructions, checks: spec.check_defs, backend: backendFor(spec, baseline),
         credentials: credentialsFor(spec.credential_ref), traces,
       }, off, signal);
       const rows = countRows(data, spec.rows_path);

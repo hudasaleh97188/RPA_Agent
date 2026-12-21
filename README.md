@@ -94,9 +94,9 @@ The agent can drive the browser five ways (`BROWSER_BACKEND`, `--backend`, or **
 | Backend | What the LLM sees |
 | --- | --- |
 | `mcp-full` | All 25 Playwright MCP tools, full page snapshot after every action |
-| `mcp-curated` (default) | 14 Playwright MCP tools, full snapshots |
+| `mcp-curated` | 14 Playwright MCP tools, full snapshots |
 | `mcp-minimal` | 4 tools (navigate, snapshot, click, type), full snapshots. No eval, so no replay |
-| `agent-browser` | 7 short tools on [agent-browser](https://github.com/vercel-labs/agent-browser): interactive-only snapshots, only the changes after a click, content read on demand with `browser_eval` |
+| `agent-browser` (default) | 7 short tools on [agent-browser](https://github.com/vercel-labs/agent-browser): interactive-only snapshots, only the changes after a click, content read on demand with `browser_eval` |
 | `stagehand` | 4 tools on [Stagehand](https://github.com/browserbase/stagehand) v3 (`navigate`, `act`, `observe`, `extract`). The page goes to Stagehand's own LLM, and those tokens are counted too |
 
 **Replay (on by default, `RPA_REPLAY=off` to disable).** When a run ends with the model submitting exactly the JSON that one eval call returned, the browser steps and that call are saved in `.rpa-cache/replays/`. The next run with the same backend, URL, instructions and schema replays them with **zero LLM calls**. If a step fails, or the result is empty or no longer matches the schema (the site changed), the agent runs the LLM as usual and records a new trace. Traces keep the `{{USERNAME}}`/`{{PASSWORD}}` placeholders, never real credentials. Works with `mcp-full`, `mcp-curated` and `agent-browser`.
@@ -156,7 +156,7 @@ Caveats: one page and one task, scripted model choices, and `o200k_base` counts,
 
 ```bash
 # agent-browser needs a Chrome: point it at one, or run `npx agent-browser install` once
-BROWSER_BACKEND=agent-browser npm run cli -w server -- <url> '<schema>' "instructions"
+npm run cli -w server -- <url> '<schema>' "instructions"            # agent-browser (default)
 npm run cli -w server -- <url> '<schema>' --backend mcp-minimal --no-replay
 
 # Stagehand v3 is optional
@@ -164,9 +164,11 @@ npm install @browserbasehq/stagehand@3 -w server
 STAGEHAND_MODEL=openai/openai/gpt-4.1-mini npm run cli -w server -- <url> '<schema>' --backend stagehand
 ```
 
-### Why Playwright MCP as the default?
+### Why agent-browser as the default?
 
-It is free, maintained by Microsoft and built for LLMs, it works from accessibility snapshots with element refs rather than screenshots, and it has been the most tested backend in this repo. For lower token use, switch to `agent-browser` and keep replay on.
+It used the fewest tokens of the backends that support replay (20,025 vs 44,503 for `mcp-curated` in the benchmark). It sends interactive elements only and, after a click, only what changed, which also keeps prompts small enough for local models. The login and replay safety tests cover it, and so do the real-browser agent tests (`server/test/agent.test.ts`).
+
+Switching the default does not disturb existing RPAs. A replay trace only matches the backend that recorded it, so the worker runs each version on the backend of its approved trace (a `backend` in the spec overrides this). New RPAs and RPAs without a trace use the default. Playwright MCP (`mcp-curated`) is still there: set `BROWSER_BACKEND=mcp-curated`, or `backend` per RPA, for sites where agent-browser struggles.
 
 ## Configuration (`.env`)
 
@@ -183,7 +185,7 @@ It is free, maintained by Microsoft and built for LLMs, it works from accessibil
 | `BROWSER_NO_SANDBOX` | `false` | Needed when running as root, e.g. in Docker |
 | `OPENROUTER_BASE_URL` | `https://openrouter.ai/api/v1` | Point at any OpenAI-compatible endpoint |
 | `LLM_TIMEOUT_MS` | `1800000` (30 min) | How long one LLM request may take. Timeouts are not retried |
-| `BROWSER_BACKEND` | `mcp-curated` | `mcp-full`, `mcp-curated`, `mcp-minimal`, `agent-browser` or `stagehand` |
+| `BROWSER_BACKEND` | `agent-browser` | `mcp-full`, `mcp-curated`, `mcp-minimal`, `agent-browser` or `stagehand` |
 | `RPA_REPLAY` | `on` | `off` disables record and replay |
 | `RPA_CACHE_DIR` | `.rpa-cache/replays` | Where replay traces are stored |
 | `PW_SNAPSHOT_MODE` | `full` | `none` stops Playwright MCP attaching a snapshot to every action |
