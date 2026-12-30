@@ -234,11 +234,11 @@ Measured on a 4 vCPU / 16 GB machine with no GPU, on the benchmark page (`server
 | --- | --- | --- |
 | `qwen3:4b` (thinking) | over 10 min on step 1 | Stopped: ~2,000 hidden tokens per step at ~6 tokens/s |
 | `qwen3:4b-instruct` | 2 min | Gave up after the cookie banner: never opened the Monthly tab (did not invent data) |
-| `qwen2.5:7b-instruct` | 20 min | Navigated correctly and its eval read the page correctly, but it retyped 2,900 tokens of JSON into the answer: added the 10 yearly rows and miscopied values in 3 monthly rows |
+| `qwen2.5:7b-instruct` | 20 min | Navigated correctly, but its eval also picked up the 10 rows of the yearly table, and it then retyped about 2,700 tokens of JSON into the answer with 7 values wrong across 6 of the 24 monthly rows |
 
 Conclusion: a CPU-only 4–8B model can drive the browser, but it is not reliable enough to build RPAs unattended. Use a hosted model, or a GPU with a 14B+ model, for designing and drift repair. The dry run, its sample and the second-person approval exist to catch exactly these mistakes before anything is scheduled.
 
-`submit_result` now accepts `{ "use_last_eval": true }`, which submits what the last `browser_eval` returned without the model retyping it: no copying mistakes, far fewer output tokens, and the run is always recorded for replay.
+`submit_result` now accepts `{ "use_last_eval": true }`, which submits what the last `browser_eval` returned without the model retyping it: no copying mistakes, far fewer output tokens, and the run can be recorded for replay. It does not fix a script that selects the wrong rows; checks and the dry-run review are there for that.
 
 ## Tips for free models
 
