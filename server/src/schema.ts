@@ -55,3 +55,15 @@ export function makeValidator(schema: JsonSchema) {
     return ajv.errorsText(validate.errors, { dataVar: 'result', separator: '\n' });
   };
 }
+
+/**
+ * Models often extract a table as a bare array of rows. When the schema is an object whose only property is an
+ * array (`{ rows: [...] }`), such an array fits it as that property. Deterministic, so replays do the same.
+ */
+export function fitToSchema(data: unknown, schema: JsonSchema): unknown {
+  if (!Array.isArray(data) || !isObj(schema) || schema.type !== 'object' || !isObj(schema.properties)) return data;
+  const props = Object.entries(schema.properties as Record<string, unknown>);
+  if (props.length !== 1) return data;
+  const [name, prop] = props[0];
+  return isObj(prop) && prop.type === 'array' ? { [name]: data } : data;
+}

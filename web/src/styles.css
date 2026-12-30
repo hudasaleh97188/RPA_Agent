@@ -118,6 +118,7 @@ label small,
 }
 
 input,
+select,
 textarea {
   font: inherit;
   font-weight: 400;
@@ -134,6 +135,7 @@ textarea {
 }
 
 input:focus,
+select:focus,
 textarea:focus {
   outline: 2px solid color-mix(in srgb, var(--accent) 50%, transparent);
   border-color: var(--accent);

@@ -1,0 +1,54 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Commodity Portal</title>
+<style>body{font-family:sans-serif;margin:2rem} .hidden{display:none} table{border-collapse:collapse} td,th{border:1px solid #ccc;padding:4px 8px}</style>
+</head>
+<body>
+<!-- Test fixture for login -> filter -> extract. The test server sets VERSION below to simulate a site that changes:
+     v1 original | v2 options reordered + a "Reset" button before "Apply filter" | v3 "Apply filter" renamed "Search"
+     v4 the page silently ignores the chosen region (applies Africa) -->
+<section id="login">
+  <h1>Sign in</h1>
+  <label>Username <input id="u" autocomplete="username"></label>
+  <label>Password <input id="p" type="password" autocomplete="current-password"></label>
+  <button id="signin">Sign in</button>
+  <p id="err" role="alert"></p>
+</section>
+<section id="app" class="hidden">
+  <h1>Prices</h1>
+  <label>Region <select id="region"></select></label>
+  <label>Commodity <select id="commodity"></select></label>
+  <span id="buttons"></span>
+  <p id="applied" data-region="" data-commodity="">No filter applied</p>
+  <table id="t"><thead><tr><th>Month</th><th>Region</th><th>Commodity</th><th>Price</th></tr></thead><tbody></tbody></table>
+</section>
+<script>
+const VERSION = __VERSION__;
+const USER = 'analyst@example.test', PASS = 'Corr3ct-Horse!';
+// Like a React controlled input: state only changes through input events.
+const state = { u: '', p: '' };
+u.addEventListener('input', e => state.u = e.target.value);
+p.addEventListener('input', e => state.p = e.target.value);
+signin.onclick = () => {
+  if (state.u === USER && state.p === PASS) { login.classList.add('hidden'); app.classList.remove('hidden'); }
+  else err.textContent = 'Invalid username or password';
+};
+const regions = VERSION === 2 ? ['Europe', 'GCC', 'Asia', 'Africa', 'Americas'] : ['Africa', 'Asia', 'Europe', 'GCC'];
+const commodities = VERSION === 2 ? ['Wheat', 'Maize', 'Rice'] : ['Rice', 'Wheat', 'Maize'];
+region.innerHTML = '<option value="">Choose…</option>' + regions.map(r => `<option value="${r}">${r}</option>`).join('');
+commodity.innerHTML = '<option value="">Choose…</option>' + commodities.map(c => `<option value="${c}">${c}</option>`).join('');
+const applyLabel = VERSION === 3 ? 'Search' : 'Apply filter';
+buttons.innerHTML = (VERSION === 2 ? '<button id="reset">Reset</button> ' : '') + `<button id="apply">${applyLabel}</button>`;
+const price = (r, c, m) => (100 + r.length * 7 + c.length * 3 + m * 1.5).toFixed(1);
+document.getElementById('apply').onclick = () => {
+  const r = VERSION === 4 ? 'Africa' : region.value, c = commodity.value;
+  applied.dataset.region = r; applied.dataset.commodity = c;
+  applied.textContent = `Region: ${r} · Commodity: ${c}`;
+  t.tBodies[0].innerHTML = [1, 2, 3, 4, 5, 6].map(m => `<tr><td>2026-${String(m).padStart(2, '0')}</td><td>${r}</td><td>${c}</td><td>${price(r, c, m)}</td></tr>`).join('');
+};
+if (VERSION === 2) document.getElementById('reset').onclick = () => { region.value = ''; commodity.value = ''; applied.textContent = 'No filter applied'; t.tBodies[0].innerHTML = ''; };
+</script>
+</body>
+</html>
